@@ -14,3 +14,8 @@
 .selectionCell { display: flex; align-items: center; justify-content: center; }
 .selectionCell input { width: 16px; height: 16px; margin: 0; }
 .bulkActionBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid #d8d8d8; border-radius: 8px; background: #f7f7f7; font-size: 13px; }
+
+.mergeTable .header, .mergeTable .row { min-width: 875px; }
+.mergeTable .header { grid-template-columns: 38px 135px 115px 145px 125px 135px 90px 95px; }
+.mergeTable .rowLink { grid-template-columns: 135px 115px 145px 125px 135px 90px 95px; min-width: 837px; }
+.mergeTable .rowLink span:nth-child(n+6) { text-align: right; font-variant-numeric: tabular-nums; }

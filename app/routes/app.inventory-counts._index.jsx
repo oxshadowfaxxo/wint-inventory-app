@@ -2,33 +2,15 @@ import { useLoaderData, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { AllCountsTable } from "../features/inventory-counts/components/AllCountsTable";
-import { getInventoryCounts } from "../features/inventory-counts/services/inventory-counts.server";
+import { getInventoryCountSummaries } from "../features/inventory-counts/services/inventory-counts.server";
 import {
   friendlyWorkflowError,
   setInventoryCountArchived,
 } from "../features/inventory-counts/services/inventory-count-workflow.server";
-import {
-  calculateCountProgress,
-  calculateVariance,
-  getLastActivity,
-} from "../features/inventory-counts/utils/inventory-count-progress";
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const counts = await getInventoryCounts(session.shop);
-  return {
-    counts: counts.map((count) => {
-      const progress = calculateCountProgress(count.lines);
-      return {
-        ...count,
-        progress,
-        variance: calculateVariance(progress.quantityCounted, progress.totalQuantity),
-        lastActivity: getLastActivity(count),
-        lines: undefined,
-        scanEvents: undefined,
-      };
-    }),
-  };
+  return { counts: await getInventoryCountSummaries(session.shop) };
 };
 
 export const action = async ({ request }) => {

@@ -6,6 +6,7 @@ import {
   filterReviewCountLines,
   isReviewConditionValid,
 } from "../utils/review-count-filters";
+import { searchInventoryCountLines } from "../utils/inventory-count-search";
 import styles from "./review-count-filters.module.css";
 
 const operators = {
@@ -51,15 +52,16 @@ function Select({ label, value, onChange, options, disabled = false }) {
   );
 }
 
-export function ReviewCountProducts({ lines }) {
+export function ReviewCountProducts({ lines, searchable = false }) {
+  const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(defaultReviewFilters);
   const [applied, setApplied] = useState(defaultReviewFilters);
   const [error, setError] = useState("");
   const nextId = useRef(0);
   const visible = useMemo(
-    () => filterReviewCountLines(lines, applied),
-    [lines, applied],
+    () => filterReviewCountLines(search.trim() ? searchInventoryCountLines(lines, search) : lines, applied),
+    [lines, applied, search],
   );
 
   function update(changes) {
@@ -90,6 +92,7 @@ export function ReviewCountProducts({ lines }) {
 
   return (
     <s-stack direction="block" gap="base">
+      {searchable && <label>Search products <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
       <s-button
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}

@@ -5,6 +5,7 @@ import { NewInventoryCountForm } from "../features/inventory-counts/components/N
 import {
   createInventoryCount,
   findOverlappingCounts,
+  getInventoryCountSummaries,
 } from "../features/inventory-counts/services/inventory-counts.server";
 import {
   ALL_PRODUCT_TYPES,
@@ -14,6 +15,9 @@ import {
   getProductTypes,
   summarizeSnapshot,
 } from "../features/inventory-counts/services/shopify-inventory.server";
+
+import { createMergedInventoryCount, prepareInventoryMerge } from "../features/inventory-counts/services/merge-inventory-counts.server";
+import { InventoryCountWorkflowError } from "../features/inventory-counts/services/inventory-count-workflow.server";
 
 async function getOptions(admin) {
   const [locations, typeData] = await Promise.all([
@@ -79,14 +83,43 @@ async function preparePreview(admin, shop, values, options) {
 }
 
 export const loader = async ({ request }) => {
-  const { admin } = await authenticate.admin(request);
-  return getOptions(admin);
+  const { admin, session } = await authenticate.admin(request);
+  const [options, counts] = await Promise.all([getOptions(admin), getInventoryCountSummaries(session.shop)]);
+  return { ...options, counts };
 };
 
 export const action = async ({ request }) => {
   const { admin, session, redirect } = await authenticate.admin(request);
   const formData = await request.formData();
   const values = readValues(formData);
+  if (formData.get("countType") === "MERGED") {
+    const sourceIds = formData.getAll("sourceId").map(String);
+    const configuration = { name: String(formData.get("name") || "").trim(), area: values.area, employee: values.employee };
+    try {
+      if (Object.values(configuration).some((value) => !value)) {
+        throw new InventoryCountWorkflowError("Enter a count name, area, and employee name.");
+      }
+      if (formData.get("intent") === "create") {
+        const count = await createMergedInventoryCount({
+          admin, shop: session.shop, sourceIds, configuration,
+          version: formData.get("mergeVersion"),
+        });
+        return redirect(`/app/inventory-counts/${count.id}`);
+      }
+      const { summary, version } = await prepareInventoryMerge(session.shop, sourceIds);
+      return { merge: { configuration, sourceIds, summary, version } };
+    } catch (error) {
+      if (!(error instanceof InventoryCountWorkflowError)) {
+        console.error("Inventory merge failed", { shop: session.shop, message: error.message });
+      }
+      return {
+        merge: { configuration, sourceIds },
+        error: error instanceof InventoryCountWorkflowError
+          ? error.message
+          : "The merge could not be created. Check Shopify availability and try again.",
+      };
+    }
+  }
   try {
     const options = values.countType === "BLANK_SCAN"
       ? { locations: await getActiveLocations(admin), productTypes: [], hasUncategorized: false }

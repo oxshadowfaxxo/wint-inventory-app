@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Form,
+  Link,
   isRouteErrorResponse,
   useActionData,
   useLoaderData,
@@ -21,20 +22,33 @@ import { formatInventoryCountNumber } from "../features/inventory-counts/utils/i
 import {
   friendlyWorkflowError,
   refreshReviewInventory,
+  setInventoryCountArchived,
   transitionInventoryCount,
 } from "../features/inventory-counts/services/inventory-count-workflow.server";
-import { getCurrentInventoryQuantities } from "../features/inventory-counts/services/shopify-inventory.server";
+import { mergedCountCsv } from "../features/inventory-counts/utils/merged-count-csv";
+import { getCurrentInventoryQuantities, getMergedInventoryQuantities } from "../features/inventory-counts/services/shopify-inventory.server";
 
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
 
+function exportMergedCount(count) {
+  const csv = mergedCountCsv(count.lines);
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `count-${count.countNumber}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function formatDateTime(value) {
   return value ? dateTimeFormatter.format(new Date(value)) : "—";
 }
 
 function formatVariance(variance) {
+  if (variance == null) return "—";
   return variance > 0 ? `+${variance}` : String(variance);
 }
 
@@ -49,16 +63,21 @@ export const loader = async ({ request, params }) => {
   }
 
   const progress = calculateCountProgress(count.lines);
+  const merged = count.countType === "MERGED";
+  if (merged) progress.productsCounted = count.lines.filter((line) => line.status === "COUNTED").length;
+  const currentExpected = merged && count.lines.every((line) => line.reviewShopifyQuantity != null)
+    ? count.lines.reduce((total, line) => total + line.reviewShopifyQuantity, 0)
+    : null;
 
   return {
     count: {
       ...count,
       countNumber: formatInventoryCountNumber(count.countNumber),
       progress,
-      variance: calculateVariance(
-        progress.quantityCounted,
-        progress.totalQuantity,
-      ),
+      variance: merged && currentExpected == null
+        ? null
+        : calculateVariance(progress.quantityCounted, currentExpected ?? progress.totalQuantity),
+      currentExpected,
     },
     initialRefreshFailed:
       new URL(request.url).searchParams.get("reviewRefresh") === "failed",
@@ -80,11 +99,10 @@ export const action = async ({ request, params }) => {
       }
       let quantities;
       try {
-        quantities = await getCurrentInventoryQuantities(
-          admin,
-          count.locationId,
-          count.lines.map((line) => line.inventoryItemId),
-        );
+        const ids = count.lines.map((line) => line.inventoryItemId);
+        quantities = count.countType === "MERGED"
+          ? await getMergedInventoryQuantities(admin, count.sources, ids)
+          : await getCurrentInventoryQuantities(admin, count.locationId, ids);
       } catch (shopifyError) {
         console.error("Manual Shopify review inventory refresh failed", {
           shop: session.shop,
@@ -111,6 +129,12 @@ export const action = async ({ request, params }) => {
       });
       return redirect(`/app/inventory-counts/${countId}/count`);
     }
+    if (intent === "archive" || intent === "restore") {
+      const count = await getInventoryCount(session.shop, countId);
+      if (count?.countType !== "MERGED") return { error: "Choose a valid inventory count action." };
+      await setInventoryCountArchived({ shop: session.shop, countId, archived: intent === "archive" });
+      return { message: intent === "archive" ? "Count archived." : "Count restored." };
+    }
     if (intent === "complete") {
       if (formData.get("confirmComplete") !== "yes") {
         return {
@@ -133,6 +157,7 @@ export const action = async ({ request, params }) => {
 export default function InventoryCountDetailPage() {
   const { count, initialRefreshFailed } = useLoaderData();
   const actionData = useActionData();
+  const merged = count.countType === "MERGED";
   const navigate = useNavigate();
   const [compactActions, setCompactActions] = useState(false);
   useEffect(() => {
@@ -149,10 +174,10 @@ export default function InventoryCountDetailPage() {
       label: "Refresh Shopify Quantities",
       onClick: () => document.getElementById("refresh-shopify-form")?.requestSubmit(),
     },
-    {
+    ...(!merged ? [{
       label: "Return to Counting",
       onClick: () => document.getElementById("return-to-counting-form")?.requestSubmit(),
-    },
+    }] : []),
     { label: "Back to Counts", onClick: () => navigate("/app/inventory-counts") },
   ].map(({ label, onClick }) => (
     <s-button
@@ -197,12 +222,14 @@ export default function InventoryCountDetailPage() {
               value="refresh-shopify-inventory"
             />
           </Form>
-          <Form method="post" id="return-to-counting-form" hidden>
-            <input type="hidden" name="intent" value="return-to-counting" />
-          </Form>
+          {!merged && (
+            <Form method="post" id="return-to-counting-form" hidden>
+              <input type="hidden" name="intent" value="return-to-counting" />
+            </Form>
+          )}
         </>
       )}
-      {count.status === "DRAFT" && (
+      {!merged && count.status === "DRAFT" && (
         <>
           <s-button
             slot="primary-action"
@@ -218,7 +245,7 @@ export default function InventoryCountDetailPage() {
           </Form>
         </>
       )}
-      {count.status === "COUNTING" && (
+      {!merged && count.status === "COUNTING" && (
         <s-button
           slot="primary-action"
           variant="primary"
@@ -247,11 +274,12 @@ export default function InventoryCountDetailPage() {
             <s-text>
               Status: <s-badge>{count.status}</s-badge>
             </s-text>
-            <s-badge>Read-only preview</s-badge>
+            <s-badge>{merged ? "Merged Count" : "Read-only preview"}</s-badge>
+            {count.archivedAt && merged && <s-badge tone="attention">Archived</s-badge>}
             <s-text>Location: {count.locationName}</s-text>
             <s-text>Area: {count.area}</s-text>
             <s-text>Employee: {count.createdBy || "Not assigned"}</s-text>
-            <s-text>Count Type: {count.countType === "BLANK_SCAN" ? "Blank Scan" : "Product Type"}</s-text>
+            {merged ? <s-text>{count.name}</s-text> : <s-text>Count Type: {count.countType === "BLANK_SCAN" ? "Blank Scan" : "Product Type"}</s-text>}
           </s-stack>
           {count.countType === "PRODUCT_TYPE" && <s-text>
             Product types:{" "}
@@ -272,7 +300,7 @@ export default function InventoryCountDetailPage() {
           </div>
           <s-stack direction="inline" gap="large">
             <s-text>{count.countType === "BLANK_SCAN" ? `Unique variants added: ${count.progress.totalProducts}` : `Products: ${count.progress.productsCounted} of ${count.progress.totalProducts}`}</s-text>
-            <s-text>{count.countType === "BLANK_SCAN" ? `Total physically counted quantity: ${count.progress.quantityCounted}` : `Quantity: ${count.progress.quantityCounted} of ${count.progress.totalQuantity}`}</s-text>
+            <s-text>{count.countType === "BLANK_SCAN" ? `Total physically counted quantity: ${count.progress.quantityCounted}` : `Quantity: ${count.progress.quantityCounted} of ${(merged ? count.currentExpected : count.progress.totalQuantity) ?? "—"}`}</s-text>
             {count.countType === "BLANK_SCAN" && <s-text>Total Shopify starting quantity: {count.progress.totalQuantity}</s-text>}
             <s-text>Variance: {formatVariance(count.variance)}</s-text>
           </s-stack>
@@ -309,11 +337,43 @@ export default function InventoryCountDetailPage() {
         </s-section>
       )}
 
+      {merged && (
+        <>
+          <s-section heading="Source Counts">
+            <ul>
+              {count.sources.map((source) => (
+                <li key={source.sourceCountId}>
+                  <Link to={`/app/inventory-counts/${source.sourceCountId}`}>
+                    {formatInventoryCountNumber(source.countNumber)} — {source.name}
+                  </Link>
+                  {" · "}{source.locationName}{" · "}{source.area}
+                </li>
+              ))}
+            </ul>
+            {count.lines.some((line) => line.status === "UNCOUNTED") && (
+              <s-banner tone="warning">Some source products are unresolved or were committed as uncounted. Their totals may be incomplete.</s-banner>
+            )}
+            {count.currentExpected == null && (
+              <s-banner tone="warning">Shopify did not return some expected quantities. Affected quantities and variances are shown as unavailable.</s-banner>
+            )}
+          </s-section>
+          <s-section heading="Manage merged count">
+            <Form method="post">
+              <input type="hidden" name="intent" value={count.archivedAt ? "restore" : "archive"} />
+              <s-stack direction="inline" gap="base">
+                <s-button type="submit">{count.archivedAt ? "Restore Count" : "Archive Count"}</s-button>
+                <s-button type="button" onClick={() => exportMergedCount(count)}>Export CSV</s-button>
+              </s-stack>
+            </Form>
+          </s-section>
+        </>
+      )}
+
       <s-section heading="Products">
         {count.lines.length === 0 ? (
           <s-paragraph>No products in this inventory count.</s-paragraph>
-        ) : count.status === "REVIEW" ? (
-          <ReviewCountProducts key={count.id} lines={count.lines} />
+        ) : count.status === "REVIEW" || merged ? (
+          <ReviewCountProducts key={count.id} lines={count.lines} searchable={merged} />
         ) : (
           <CountLinesTable key={count.id} lines={count.lines} countStatus={count.status} />
         )}

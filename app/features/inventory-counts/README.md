@@ -82,4 +82,23 @@ The unified lookup does not filter or reorder the table, so active sorting remai
 - Product Type counts require deliberate Add Product for unknown barcodes; Blank Scan counts add validated exact Shopify barcode matches automatically.
 - Separate editor audit records are not implemented.
 - Shopify inventory is never written.
-- CSV export is not implemented.
+- CSV export is available on merged counts.
+
+## Merge existing counts
+
+On **New Inventory Count**, select **Merge Existing Counts**. Choose at least two Review or Completed counts from the current shop. The Archived filter includes archived sources with those statuses. Selections persist across search, sort and status filters. Draft, Counting, Cancelled and merged counts are ineligible. Enter a count name, area and employee, then review the source count numbers, number of locations, totals and overlap warnings before creating the count.
+
+The server matches lines by Shopify inventory item ID and sums counted quantities. Product metadata comes from the most recently updated source line. Source counts and scans remain independent. Explicitly counted zeros remain counted. A variant with any unresolved or committed-uncounted contribution is marked uncounted and carries the applicable warning, even when another source contributed a positive quantity. Source dates are compared by UTC day using the start timestamp, with creation time as the fallback.
+
+The merged count opens in Review. Source links and snapshot labels appear in **Source Counts**. Product search, filters, sorting, variance, CSV export, completion, archive and restore are available. The counting page and server workflows reject starting, rescanning, changing quantities, adding or removing lines, and recounting merged products.
+
+### Decisions and operational limits
+
+- Merging creates one new numbered count with its lines and source links in a serializable transaction. Revalidation prevents using stale previews. Source labels and real location IDs are saved at creation. Multi-location counts have a null parent location ID and display **Multiple Locations (X)**. The composite source key prevents duplicate links. The existing unique inventory-item constraint on count lines remains in force.
+- Shopify expected quantities come from the existing batched `on_hand` query. The first snapshot initializes Starting and Current Shopify. Each unique location is queried once per item and location quantities are summed. Source starting quantities are never used for the merged baseline. Refresh updates Current Shopify and the review timestamp while the count is in Review. Shopify writes are not part of this workflow.
+- Missing or untracked inventory levels make the corresponding total unavailable. Initial creation shows unavailable values as blank when Shopify successfully responds without a quantity. A failed initial Shopify request stops creation. A later incomplete or failed refresh preserves the prior snapshot and reports an error.
+- Deploy the migration with `npm run db:migrate` and regenerate Prisma Client with `npx prisma generate`. Use `npm run db:status` to check migration history. If the earlier review-snapshot migration is recorded as pending but its columns already exist, compare the database schema first and reconcile that migration only after verifying all three columns match.
+
+### Development store check
+
+Use `winterthur-test.myshopify.com` with an isolated development database. Create counts in two areas of a shared location with one overlapping, one unique and one uncounted item. Include an archived source. Preview the merge, confirm selection persists across filters, then check product search, sorting, variance and downloading the CSV. Verify that reloading or refreshing leaves the counted totals and originals intact. Complete, archive and restore the merged count. When two active Shopify locations are available, repeat across both and compare expected quantities to the sum of the two on-hand levels for each stocked item.

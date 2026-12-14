@@ -1,4 +1,5 @@
 import prisma from "../../../db.server";
+import { calculateCountProgress, calculateVariance, getLastActivity } from "../utils/inventory-count-progress";
 
 const countSelect = {
   id: true,
@@ -14,6 +15,7 @@ const countSelect = {
   completedAt: true,
   archivedAt: true,
   updatedAt: true,
+  createdAt: true,
   lines: {
     select: {
       startingQuantity: true,
@@ -39,6 +41,25 @@ export async function getInventoryCounts(shop) {
   });
 }
 
+export async function getInventoryCountSummaries(shop) {
+  const counts = await getInventoryCounts(shop);
+  return counts.map((count) => {
+    const progress = calculateCountProgress(count.lines);
+    if (count.countType === "MERGED") {
+      progress.productsCounted = count.lines.filter((line) => line.status === "COUNTED").length;
+      if (count.lines.some((line) => line.startingQuantity == null)) progress.totalQuantity = null;
+    }
+    return {
+      ...count,
+      progress,
+      variance: progress.totalQuantity == null ? null : calculateVariance(progress.quantityCounted, progress.totalQuantity),
+      lastActivity: getLastActivity(count),
+      lines: undefined,
+      scanEvents: undefined,
+    };
+  });
+}
+
 export async function getInventoryCount(shop, countId) {
   return prisma.inventoryCount.findFirst({
     where: {
@@ -61,6 +82,10 @@ export async function getInventoryCount(shop, countId) {
       reviewInventoryRefreshedAt: true,
       archivedAt: true,
       notes: true,
+      sources: {
+        select: { sourceCountId: true, countNumber: true, name: true, locationId: true, locationName: true, area: true },
+        orderBy: { countNumber: "asc" },
+      },
       lines: {
         select: {
           id: true,
@@ -77,6 +102,7 @@ export async function getInventoryCount(shop, countId) {
           reviewShopifyRefreshedAt: true,
           status: true,
           committedUncounted: true,
+          unresolvedSource: true,
           firstScannedAt: true,
         },
         orderBy: { createdAt: "asc" },
@@ -95,6 +121,7 @@ export async function findOverlappingCounts({
     where: {
       shop,
       locationId,
+      countType: { not: "MERGED" },
       status: { in: ["DRAFT", "COUNTING", "REVIEW"] },
     },
     select: { id: true, name: true, area: true, productTypes: true },
@@ -116,7 +143,23 @@ function formatCountName(countNumber) {
   return `Count: ${String(countNumber).padStart(3, "0")}`;
 }
 
-export async function createInventoryCount({ shop, configuration, lines }) {
+export function createInventoryCount({ shop, configuration, lines }) {
+  return createNumberedInventoryCount(shop, () => ({
+    locationId: configuration.locationId,
+    locationName: configuration.locationName,
+    area: configuration.area,
+    productTypes: configuration.productTypes,
+    countType: configuration.countType || "PRODUCT_TYPE",
+    status: "COUNTING",
+    createdBy: configuration.employee,
+    startedAt: new Date(),
+    completedAt: null,
+    notes: null,
+    lines: { create: lines },
+  }));
+}
+
+export async function createNumberedInventoryCount(shop, prepare) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await prisma.$transaction(
@@ -131,17 +174,7 @@ export async function createInventoryCount({ shop, configuration, lines }) {
               shop,
               countNumber,
               name: formatCountName(countNumber),
-              locationId: configuration.locationId,
-              locationName: configuration.locationName,
-              area: configuration.area,
-              productTypes: configuration.productTypes,
-              countType: configuration.countType || "PRODUCT_TYPE",
-              status: "COUNTING",
-              createdBy: configuration.employee,
-              startedAt: new Date(),
-              completedAt: null,
-              notes: null,
-              lines: { create: lines },
+              ...await prepare(tx),
             },
             select: { id: true },
           });

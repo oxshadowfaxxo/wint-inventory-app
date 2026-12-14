@@ -53,6 +53,7 @@ enum InventoryLineStatus {
 enum InventoryCountType {
   PRODUCT_TYPE
   BLANK_SCAN
+  MERGED
 }
 
 model InventoryCount {
@@ -60,7 +61,7 @@ model InventoryCount {
   shop                       String
   countNumber                Int
   name                       String
-  locationId                 String
+  locationId                 String?
   locationName               String
   area                       String
   productTypes               Json
@@ -77,10 +78,28 @@ model InventoryCount {
   lines                      InventoryCountLine[]
   scanEvents                 InventoryScanEvent[]
 
+  sources      InventoryCountSource[] @relation("MergedCount")
+  usedInMerges InventoryCountSource[] @relation("SourceCount")
+
   @@unique([shop, countNumber])
   @@index([shop, locationId])
   @@index([shop, status])
   @@index([shop, archivedAt])
+}
+
+model InventoryCountSource {
+  mergedCountId String
+  sourceCountId String
+  countNumber   Int
+  name          String
+  locationId    String
+  locationName  String
+  area          String
+  mergedCount   InventoryCount @relation("MergedCount", fields: [mergedCountId], references: [id], onDelete: Cascade)
+  sourceCount   InventoryCount @relation("SourceCount", fields: [sourceCountId], references: [id], onDelete: Restrict)
+
+  @@id([mergedCountId, sourceCountId])
+  @@index([sourceCountId])
 }
 
 model InventoryCountLine {
@@ -98,6 +117,7 @@ model InventoryCountLine {
   startingQuantity         Int?
   countedQuantity          Int                  @default(0)
   committedUncounted       Boolean              @default(false)
+  unresolvedSource         Boolean              @default(false)
   approvedQuantity         Int?
   reviewShopifyQuantity    Int?
   reviewShopifyRefreshedAt DateTime?

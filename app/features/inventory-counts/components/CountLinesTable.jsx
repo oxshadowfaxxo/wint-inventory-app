@@ -91,6 +91,7 @@ export function CountLinesTable({
               <td>
                 <s-stack direction="block" gap="small">
                   <s-badge>{line.status}</s-badge>
+                  {line.unresolvedSource && <s-badge tone="attention">Unresolved source quantity</s-badge>}
                   {line.committedUncounted && (
                     <s-badge tone="attention">Committed as uncounted</s-badge>
                   )}

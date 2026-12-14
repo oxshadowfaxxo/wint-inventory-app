@@ -34,7 +34,7 @@ export const loader = async ({ request, params }) => {
     ? await getInventoryCount(session.shop, params.countId)
     : null;
   if (!count) throw new Response("Inventory count not found.", { status: 404 });
-  if (count.status !== "COUNTING") {
+  if (count.status !== "COUNTING" || count.countType === "MERGED") {
     return redirect(`/app/inventory-counts/${count.id}`);
   }
   return {
@@ -71,7 +71,7 @@ export const action = async ({ request, params }) => {
       const barcode = String(formData.get("barcode") || "").trim();
       try {
         const count = await getInventoryCount(session.shop, countId);
-        if (!count || count.status !== "COUNTING") {
+        if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
           return { error: "This count is not in counting mode.", barcode, scanError: true };
         }
         const scan = await scanInventoryCountBarcode({
@@ -108,7 +108,7 @@ export const action = async ({ request, params }) => {
     }
     if (intent === "search-shopify") {
       const count = await getInventoryCount(session.shop, countId);
-      if (!count || count.status !== "COUNTING") {
+      if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
         return { error: "This count is not in counting mode.", searched: true };
       }
       const search = String(formData.get("search") || "").trim();
@@ -123,7 +123,7 @@ export const action = async ({ request, params }) => {
     }
     if (intent === "add-product") {
       const count = await getInventoryCount(session.shop, countId);
-      if (!count || count.status !== "COUNTING") {
+      if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
         return { error: "This count is not in counting mode." };
       }
       const variant = await getShopifyVariantForAddition(

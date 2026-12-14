@@ -19,7 +19,10 @@ export async function transitionInventoryCount({ shop, countId, transition, note
   if (!rule) throw new InventoryCountWorkflowError("Unknown inventory count action.");
 
   const result = await prisma.inventoryCount.updateMany({
-    where: { id: countId, shop, status: { in: rule.from } },
+    where: {
+      id: countId, shop, status: { in: rule.from },
+      ...(transition !== "complete" ? { countType: { not: "MERGED" } } : {}),
+    },
     data: {
       status: rule.to,
       ...(transition === "save" && typeof notes === "string" ? { notes } : {}),
@@ -42,7 +45,7 @@ const neverCountedWhere = {
 
 export async function getUncountedSummary(shop, countId) {
   const count = await prisma.inventoryCount.findFirst({
-    where: { id: countId, shop, status: "COUNTING" },
+    where: { id: countId, shop, status: "COUNTING", countType: { not: "MERGED" } },
     select: {
       lines: {
         where: neverCountedWhere,
@@ -67,7 +70,7 @@ export async function getUncountedSummary(shop, countId) {
 export async function finishInventoryCount({ shop, countId, commitUncounted, notes }) {
   return prisma.$transaction(async (tx) => {
     const count = await tx.inventoryCount.findFirst({
-      where: { id: countId, shop, status: "COUNTING" },
+      where: { id: countId, shop, status: "COUNTING", countType: { not: "MERGED" } },
       select: {
         lines: {
           where: neverCountedWhere,
@@ -90,7 +93,7 @@ export async function finishInventoryCount({ shop, countId, commitUncounted, not
     if (summary.variants > 0 && !commitUncounted) {
       if (typeof notes === "string") {
         const saved = await tx.inventoryCount.updateMany({
-          where: { id: countId, shop, status: "COUNTING" },
+          where: { id: countId, shop, status: "COUNTING", countType: { not: "MERGED" } },
           data: { notes },
         });
         if (saved.count !== 1) {
@@ -113,7 +116,7 @@ export async function finishInventoryCount({ shop, countId, commitUncounted, not
       });
     }
     const updated = await tx.inventoryCount.updateMany({
-      where: { id: countId, shop, status: "COUNTING" },
+      where: { id: countId, shop, status: "COUNTING", countType: { not: "MERGED" } },
       data: { status: "REVIEW", ...(typeof notes === "string" ? { notes } : {}) },
     });
     if (updated.count !== 1) {
@@ -132,6 +135,7 @@ export async function refreshReviewInventory({ shop, countId, quantities }) {
       where: { id: countId, shop },
       select: {
         status: true,
+        countType: true,
         lines: { select: { id: true, inventoryItemId: true } },
       },
     });
@@ -143,6 +147,21 @@ export async function refreshReviewInventory({ shop, countId, quantities }) {
         "This count is no longer in review.",
         "NOT_IN_REVIEW",
       );
+    }
+
+    if (count.countType === "MERGED") {
+      if (count.lines.some((line) => !Number.isInteger(quantities[line.inventoryItemId]))) {
+        throw new InventoryCountWorkflowError(
+          "Some Shopify quantities are unavailable. The previous snapshot was preserved.",
+        );
+      }
+      const updated = await tx.inventoryCount.updateMany({
+        where: { id: countId, shop, status: "REVIEW" },
+        data: { reviewInventoryRefreshedAt: refreshedAt },
+      });
+      if (!updated.count) {
+        throw new InventoryCountWorkflowError("This count is no longer in review.");
+      }
     }
 
     for (const line of count.lines) {
@@ -179,7 +198,7 @@ async function incrementScannedLine({ shop, countId, lineId }) {
       where: {
         id: lineId,
         inventoryCountId: countId,
-        inventoryCount: { shop, status: "COUNTING" },
+        inventoryCount: { shop, status: "COUNTING", countType: { not: "MERGED" } },
       },
       select: { id: true, productTitle: true, variantTitle: true, firstScannedAt: true },
     });
@@ -211,7 +230,7 @@ export async function scanInventoryCountBarcode({ shop, countId, barcode, findSh
       where: { id: countId, shop },
       select: { id: true, status: true, countType: true },
     });
-  if (!count || count.status !== "COUNTING") {
+  if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
       throw new InventoryCountWorkflowError(
         count ? "This count is not currently in counting mode." : "Inventory count not found.",
       );
@@ -311,7 +330,7 @@ export async function updateInventoryLineQuantity({
       where: {
         id: lineId,
         inventoryCountId: countId,
-        inventoryCount: { shop, status: "COUNTING" },
+        inventoryCount: { shop, status: "COUNTING", countType: { not: "MERGED" } },
       },
       select: { id: true, countedQuantity: true, firstScannedAt: true },
     });
@@ -362,7 +381,7 @@ export async function addProductToInventoryCount({ shop, countId, variant }) {
   try {
     return await prisma.$transaction(async (tx) => {
       const count = await tx.inventoryCount.findFirst({
-        where: { id: countId, shop, status: "COUNTING" },
+        where: { id: countId, shop, status: "COUNTING", countType: { not: "MERGED" } },
         select: { id: true },
       });
       if (!count) {
@@ -431,7 +450,7 @@ export async function removeInventoryCountLines({ shop, countId, lineIds }) {
         },
       },
     });
-    if (!count || count.status !== "COUNTING") {
+    if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
       throw new InventoryCountWorkflowError(
         "This count is not in counting mode.",
       );

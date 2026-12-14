@@ -5,13 +5,19 @@ import { LocationSelect } from "./LocationSelect";
 import { ProductTypeSelect } from "./ProductTypeSelect";
 import { CountScopePreview } from "./CountScopePreview";
 
+import { MergeInventoryCountForm } from "./MergeInventoryCountForm";
+
 export function NewInventoryCountForm({ loaderData, actionData }) {
   const navigation = useNavigation();
   const navigate = useNavigate();
   const busy = navigation.state !== "idle";
   const preview = actionData?.preview;
   const values = actionData?.values || {};
-  const [countType, setCountType] = useState(values.countType || "PRODUCT_TYPE");
+  const [countType, setCountType] = useState(actionData?.merge ? "MERGED" : values.countType || "PRODUCT_TYPE");
+
+  if (countType === "MERGED") {
+    return <MergeInventoryCountForm counts={loaderData.counts} actionData={actionData?.merge ? actionData : null} busy={busy} onBack={() => setCountType("PRODUCT_TYPE")} />;
+  }
 
   if (preview) {
     return (
@@ -67,6 +73,7 @@ export function NewInventoryCountForm({ loaderData, actionData }) {
             <legend><strong>Count type</strong></legend>
             <label><input type="radio" name="countType" value="PRODUCT_TYPE" checked={countType === "PRODUCT_TYPE"} onChange={() => setCountType("PRODUCT_TYPE")} /> Product Type Count<br /><small>Preloads selected Shopify product types and captures a frozen expected inventory snapshot before counting.</small></label>
             <label><input type="radio" name="countType" value="BLANK_SCAN" checked={countType === "BLANK_SCAN"} onChange={() => setCountType("BLANK_SCAN")} /> Blank Scan Count<br /><small>Starts empty. Products are added automatically when their barcode is scanned.</small></label>
+            <label><input type="radio" name="countType" value="MERGED" onChange={() => setCountType("MERGED")} /> Merge Existing Counts</label>
           </fieldset>
           <LocationSelect locations={loaderData.locations} defaultValue={values.locationId} error={actionData?.errors?.locationId} />
           <label style={{ display: "grid", gap: 6 }}><strong>Area</strong><input name="area" defaultValue={values.area || ""} required />{actionData?.errors?.area && <span style={{ color: "#b42318" }}>{actionData.errors.area}</span>}</label>

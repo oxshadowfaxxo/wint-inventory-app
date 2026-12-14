@@ -55,6 +55,24 @@ export async function getCurrentInventoryQuantities(
   return quantities;
 }
 
+export async function getMergedInventoryQuantities(admin, sources, inventoryItemIds) {
+  const locationIds = [...new Set(sources.map((source) => source.locationId))];
+  const totals = Object.fromEntries(inventoryItemIds.map((id) => [id, 0]));
+  for (const locationId of locationIds) {
+    const quantities = await getCurrentInventoryQuantities(admin, locationId, inventoryItemIds);
+    for (const id of inventoryItemIds) {
+      totals[id] = totals[id] == null || quantities[id] == null
+        ? null
+        : totals[id] + quantities[id];
+    }
+  }
+  // PostgreSQL integer columns also bound the sum of Shopify quantities.
+  for (const id of inventoryItemIds) {
+    if (totals[id] < -2147483648 || totals[id] > 2147483647) totals[id] = null;
+  }
+  return totals;
+}
+
 export async function getActiveLocations(admin) {
   const locations = [];
   let after = null;

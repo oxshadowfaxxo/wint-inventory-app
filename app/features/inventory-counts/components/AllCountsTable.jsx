@@ -2,8 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useFetcher, useSearchParams } from "react-router";
 import { formatInventoryCountNumber } from "../utils/inventory-count-number";
+import { isMergeSource } from "../utils/merge-eligibility";
 import styles from "./all-counts.module.css";
 
+const MERGE_SORT = { column: "count", direction: "desc" };
 const DEFAULT_SORT = { column: "lastActivity", direction: "desc" };
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -18,6 +20,10 @@ const columns = [
   ["expectedQuantity", "Expected quantity"], ["variance", "Variance"],
   ["lastActivity", "Last activity"],
 ];
+
+const mergeColumns = columns.filter(([column]) =>
+  ["count", "status", "location", "area", "started", "totalProducts", "quantityCounted"].includes(column),
+);
 
 const valueFor = {
   count: (count) => count.countNumber,
@@ -86,16 +92,20 @@ function formatDate(value) {
   return value ? dateTimeFormatter.format(new Date(value)) : "—";
 }
 
-export function AllCountsTable({ counts }) {
+export function AllCountsTable({ counts, mergeSelection, onMergeSelection }) {
+  const isMerge = Boolean(onMergeSelection);
+  const [mergeStatus, setMergeStatus] = useState("ALL");
   const fetcher = useFetcher();
   const modalRef = useRef(null);
   const selectAllRef = useRef(null);
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [selectedSort, setSelectedSort] = useState(null);
-  const [selectedIds, setSelectedIds] = useState([]);
-  const status = params.get("status") || "ALL";
-  const activeSort = selectedSort ?? DEFAULT_SORT;
+  const [archiveIds, setArchiveIds] = useState([]);
+  const selectedIds = isMerge ? mergeSelection : archiveIds;
+  const setSelectedIds = isMerge ? onMergeSelection : setArchiveIds;
+  const status = isMerge ? mergeStatus : params.get("status") || "ALL";
+  const activeSort = selectedSort ?? (isMerge ? MERGE_SORT : DEFAULT_SORT);
 
   const visibleCounts = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase();
@@ -107,18 +117,18 @@ export function AllCountsTable({ counts }) {
       })
       .filter((count) => !needle || [
         formatInventoryCountNumber(count.countNumber), count.locationName,
-        count.area, count.createdBy, count.status,
+        count.area, count.createdBy, count.status, isMerge && count.name,
       ].filter(Boolean).some((value) => String(value).toLocaleLowerCase().includes(needle)));
     return sortCounts(filtered, activeSort);
-  }, [activeSort, counts, search, status]);
+  }, [activeSort, counts, isMerge, search, status]);
 
-  const visibleArchivableIds = useMemo(
-    () => visibleCounts.filter((count) => !count.archivedAt).map((count) => count.id),
-    [visibleCounts],
+  const visibleSelectableIds = useMemo(
+    () => visibleCounts.filter((count) => isMerge ? isMergeSource(count) : !count.archivedAt).map((count) => count.id),
+    [isMerge, visibleCounts],
   );
-  const visibleArchivableIdSet = useMemo(
-    () => new Set(visibleArchivableIds),
-    [visibleArchivableIds],
+  const visibleSelectableIdSet = useMemo(
+    () => new Set(visibleSelectableIds),
+    [visibleSelectableIds],
   );
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedCounts = useMemo(
@@ -126,9 +136,9 @@ export function AllCountsTable({ counts }) {
     [selectedIdSet, visibleCounts],
   );
   const allVisibleSelected =
-    visibleArchivableIds.length > 0 &&
-    visibleArchivableIds.every((id) => selectedIdSet.has(id));
-  const someVisibleSelected = visibleArchivableIds.some((id) =>
+    visibleSelectableIds.length > 0 &&
+    visibleSelectableIds.every((id) => selectedIdSet.has(id));
+  const someVisibleSelected = visibleSelectableIds.some((id) =>
     selectedIdSet.has(id),
   );
   const hasIncompleteSelection = selectedCounts.some((count) =>
@@ -136,11 +146,12 @@ export function AllCountsTable({ counts }) {
   );
 
   useEffect(() => {
-    setSelectedIds((current) => {
-      const next = current.filter((id) => visibleArchivableIdSet.has(id));
+    if (isMerge) return;
+    setArchiveIds((current) => {
+      const next = current.filter((id) => visibleSelectableIdSet.has(id));
       return next.length === current.length ? current : next;
     });
-  }, [visibleArchivableIdSet]);
+  }, [isMerge, visibleSelectableIdSet]);
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -151,7 +162,7 @@ export function AllCountsTable({ counts }) {
 
   useEffect(() => {
     if (fetcher.data?.success) {
-      setSelectedIds([]);
+      setArchiveIds([]);
       modalRef.current?.hideOverlay();
     }
   }, [fetcher.data]);
@@ -182,9 +193,9 @@ export function AllCountsTable({ counts }) {
   function toggleAllVisible() {
     setSelectedIds((current) => {
       if (allVisibleSelected) {
-        return current.filter((id) => !visibleArchivableIdSet.has(id));
+        return current.filter((id) => !visibleSelectableIdSet.has(id));
       }
-      return [...new Set([...current, ...visibleArchivableIds])];
+      return [...new Set([...current, ...visibleSelectableIds])];
     });
   }
 
@@ -197,10 +208,10 @@ export function AllCountsTable({ counts }) {
     <s-stack direction="block" gap="base">
       <div className={styles.filters}>
         <label><span>Search</span><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search counts" /></label>
-        <label><span>Status</span><select value={status} onChange={(event) => updateParam("status", event.target.value, "ALL")}><option value="ALL">All statuses</option><option value="DRAFT">Draft</option><option value="COUNTING">Counting</option><option value="REVIEW">Review</option><option value="COMPLETED">Completed</option><option value="ARCHIVED">Archived</option></select></label>
+        <label><span>Status</span><select value={status} onChange={(event) => isMerge ? setMergeStatus(event.target.value) : updateParam("status", event.target.value, "ALL")}><option value="ALL">All statuses</option><option value="DRAFT">Draft</option><option value="COUNTING">Counting</option><option value="REVIEW">Review</option><option value="COMPLETED">Completed</option><option value="ARCHIVED">Archived</option></select></label>
         {selectedSort && <button type="button" onClick={() => setSelectedSort(null)}>Reset Sort</button>}
       </div>
-      {selectedCounts.length > 0 && (
+      {!isMerge && selectedCounts.length > 0 && (
         <div className={styles.bulkActionBar}>
           <strong>
             {selectedCounts.length} {selectedCounts.length === 1 ? "count" : "counts"} selected
@@ -214,7 +225,7 @@ export function AllCountsTable({ counts }) {
           </s-button>
         </div>
       )}
-      {selectedCounts.length > 0 && (
+      {!isMerge && selectedCounts.length > 0 && (
         <fetcher.Form method="post" action="/app/inventory-counts?index">
           <input type="hidden" name="intent" value="archive" />
           {selectedCounts.map((count) => (
@@ -263,7 +274,7 @@ export function AllCountsTable({ counts }) {
         </fetcher.Form>
       )}
       {visibleCounts.length === 0 ? <s-paragraph>{emptyMessage}</s-paragraph> : (
-        <div className={styles.table} role="table" aria-label="All inventory counts">
+        <div className={`${styles.table} ${isMerge ? styles.mergeTable : ""}`} role="table" aria-label={isMerge ? "Source inventory counts" : "All inventory counts"}>
           <div className={styles.header} role="row">
             <div role="columnheader" className={styles.selectionCell}>
               <input
@@ -271,11 +282,11 @@ export function AllCountsTable({ counts }) {
                 type="checkbox"
                 aria-label="Select all visible counts"
                 checked={allVisibleSelected}
-                disabled={visibleArchivableIds.length === 0}
+                disabled={visibleSelectableIds.length === 0}
                 onChange={toggleAllVisible}
               />
             </div>
-            {columns.map(([column, label]) => <SortHeader key={column} column={column} label={label} sort={activeSort} onSort={toggleSort} />)}
+            {(isMerge ? mergeColumns : columns).map(([column, label]) => <SortHeader key={column} column={column} label={isMerge && column === "started" ? "Count date" : label} sort={activeSort} onSort={toggleSort} />)}
           </div>
           {visibleCounts.map((count) => (
             <div className={styles.row} role="row" key={count.id}>
@@ -284,18 +295,25 @@ export function AllCountsTable({ counts }) {
                   type="checkbox"
                   aria-label={`Select Count ${formatInventoryCountNumber(count.countNumber)}`}
                   checked={selectedIdSet.has(count.id)}
-                  disabled={Boolean(count.archivedAt)}
+                  disabled={isMerge ? !isMergeSource(count) : Boolean(count.archivedAt)}
                   onChange={() => toggleCount(count.id)}
                 />
               </div>
               <Link className={styles.rowLink} to={`/app/inventory-counts/${count.id}`} aria-label={`Open Count ${formatInventoryCountNumber(count.countNumber)}`}>
-                <span>{formatInventoryCountNumber(count.countNumber)}<br /><small>{count.countType === "BLANK_SCAN" ? "Blank Scan" : "Product Type"}</small></span>
+                <span>{formatInventoryCountNumber(count.countNumber)}<br /><small>{isMerge ? count.name : { BLANK_SCAN: "Blank Scan", MERGED: "Merged Count", PRODUCT_TYPE: "Product Type" }[count.countType]}</small></span>
                 <span><s-badge>{count.status}</s-badge>{count.archivedAt && <s-badge tone="attention">Archived</s-badge>}</span>
-                <span>{count.locationName}</span><span>{count.area}</span><span>{count.createdBy || "—"}</span>
-                <span>{formatDate(count.startedAt)}</span><span>{formatDate(count.completedAt)}</span>
-                <span>{count.progress.productsCounted}</span><span>{count.progress.totalProducts}</span>
-                <span>{count.progress.quantityCounted}</span><span>{count.progress.totalQuantity}</span>
-                <span>{count.variance > 0 ? `+${count.variance}` : count.variance}</span><span>{formatDate(count.lastActivity)}</span>
+                <span>{count.locationName}</span><span>{count.area}</span>
+                {!isMerge && <span>{count.createdBy || "—"}</span>}
+                <span>{formatDate(count.startedAt ?? (isMerge ? count.createdAt : null))}</span>
+                {!isMerge && <><span>{formatDate(count.completedAt)}</span><span>{count.progress.productsCounted}</span></>}
+                <span>{count.progress.totalProducts}</span><span>{count.progress.quantityCounted}</span>
+                {!isMerge && (
+                  <>
+                    <span>{count.progress.totalQuantity ?? "—"}</span>
+                    <span>{count.variance > 0 ? `+${count.variance}` : count.variance ?? "—"}</span>
+                    <span>{formatDate(count.lastActivity)}</span>
+                  </>
+                )}
               </Link>
             </div>
           ))}
