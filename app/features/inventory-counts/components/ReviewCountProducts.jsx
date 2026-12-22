@@ -52,7 +52,7 @@ function Select({ label, value, onChange, options, disabled = false }) {
   );
 }
 
-export function ReviewCountProducts({ lines, searchable = false }) {
+export function ReviewCountProducts({ lines, sources, searchable = false }) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(defaultReviewFilters);
@@ -268,6 +268,7 @@ export function ReviewCountProducts({ lines, searchable = false }) {
       {visible.length ? (
         <CountLinesTable
           lines={visible}
+          sources={sources}
           countStatus="REVIEW"
           sortingDisabled
           viewSort={applied.sort}

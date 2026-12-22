@@ -1,5 +1,8 @@
 /* eslint-disable react/prop-types */
 
+import { Fragment } from "react";
+import { Link } from "react-router";
+import { formatInventoryCountNumber } from "../utils/inventory-count-number";
 import styles from "./count-lines-table.module.css";
 import { ProductTitleLink } from "./ProductTitleLink";
 import { SortableTableHeader } from "./SortableTableHeader";
@@ -18,10 +21,15 @@ function formatSigned(value) {
 
 export function CountLinesTable({
   lines,
+  sources,
   countStatus,
   sortingDisabled = false,
   viewSort = null,
 }) {
+  const sourceNames = sources && new Map(sources.map((source) => [
+    source.sourceCountId,
+    source.name?.trim() || formatInventoryCountNumber(source.countNumber),
+  ]));
   const isReview = countStatus === "REVIEW";
   const local = useInventoryCountSort(lines);
   const sort = sortingDisabled ? viewSort : local.sort;
@@ -37,6 +45,7 @@ export function CountLinesTable({
           <thead>
             <tr>
               <SortableTableHeader column="product" label="Product" sort={sort} onSort={toggleSort} />
+              {sourceNames && <th scope="col">Source Count</th>}
               <SortableTableHeader column="variant" label="Variant" sort={sort} onSort={toggleSort} />
               <SortableTableHeader column="sku" label="SKU" sort={sort} onSort={toggleSort} />
               <SortableTableHeader column="barcode" label="Barcode" sort={sort} onSort={toggleSort} />
@@ -60,6 +69,16 @@ export function CountLinesTable({
               <td className={styles.product}>
                 <ProductTitleLink productId={line.productId} productTitle={line.productTitle} />
               </td>
+              {sourceNames && (
+                <td>
+                  {line.sourceCountIds.length ? line.sourceCountIds.map((id, index) => (
+                    <Fragment key={id}>
+                      {index > 0 && ", "}
+                      <Link to={`/app/inventory-counts/${id}`}>{sourceNames.get(id)}</Link>
+                    </Fragment>
+                  )) : "—"}
+                </td>
+              )}
               <td>{line.variantTitle || "—"}</td>
               <td>{line.sku || "—"}</td>
               <td>{line.barcode || "—"}</td>

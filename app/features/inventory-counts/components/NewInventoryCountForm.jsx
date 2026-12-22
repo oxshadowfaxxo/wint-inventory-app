@@ -72,7 +72,7 @@ export function NewInventoryCountForm({ loaderData, actionData }) {
           <fieldset style={{ display: "grid", gap: 10 }}>
             <legend><strong>Count type</strong></legend>
             <label><input type="radio" name="countType" value="PRODUCT_TYPE" checked={countType === "PRODUCT_TYPE"} onChange={() => setCountType("PRODUCT_TYPE")} /> Product Type Count<br /><small>Preloads selected Shopify product types and captures a frozen expected inventory snapshot before counting.</small></label>
-            <label><input type="radio" name="countType" value="BLANK_SCAN" checked={countType === "BLANK_SCAN"} onChange={() => setCountType("BLANK_SCAN")} /> Blank Scan Count<br /><small>Starts empty. Products are added automatically when their barcode is scanned.</small></label>
+            <label><input type="radio" name="countType" value="BLANK_SCAN" checked={countType === "BLANK_SCAN"} onChange={() => setCountType("BLANK_SCAN")} /> Blank Scan Count<br /><small>Starts empty. Use Add Products to select variants before scanning.</small></label>
             <label><input type="radio" name="countType" value="MERGED" onChange={() => setCountType("MERGED")} /> Merge Existing Counts</label>
           </fieldset>
           <LocationSelect locations={loaderData.locations} defaultValue={values.locationId} error={actionData?.errors?.locationId} />

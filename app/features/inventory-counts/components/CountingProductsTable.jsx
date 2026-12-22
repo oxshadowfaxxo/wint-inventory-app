@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFetcher } from "react-router";
+import { AddProductSearch } from "./AddProductSearch";
 import { QuantityControl } from "./QuantityControl";
 import { ProductTitleLink } from "./ProductTitleLink";
 import { ScanOrSearchInput } from "./ScanOrSearchInput";
@@ -31,6 +32,7 @@ function SelectAllCheckbox({ checked, indeterminate, onChange }) {
 
 export function CountingProductsTable({ countId, countType, lines }) {
   const fetcher = useFetcher();
+  const [adding, setAdding] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [confirming, setConfirming] = useState(false);
@@ -108,13 +110,23 @@ export function CountingProductsTable({ countId, countType, lines }) {
         lines={lines}
         scanningDisabled={selectionMode}
         onLocateLine={handleLocateLine}
-        allowUnknownBarcode={countType === "BLANK_SCAN"}
       />
 
-      {lines.length > 0 && (!selectionMode ? (
-        <s-button onClick={() => setSelectionMode(true)}>
-          Remove Products
-        </s-button>
+      {!selectionMode ? (
+        <div style={{ display: "flex", gap: 12 }}>
+          <s-button onClick={() => setAdding(!adding)}>
+            {adding ? "Close Add Products" : "Add Products"}
+          </s-button>
+          <s-button
+            disabled={!lines.length}
+            onClick={() => {
+              setAdding(false);
+              setSelectionMode(true);
+            }}
+          >
+            Remove Products
+          </s-button>
+        </div>
       ) : (
         <s-stack direction="inline" gap="base">
           <s-button
@@ -130,10 +142,16 @@ export function CountingProductsTable({ countId, countType, lines }) {
             selected
           </s-text>
         </s-stack>
-      ))}
+      )}
+      {adding && (
+        <AddProductSearch
+          countId={countId}
+          existingVariantIds={lines.map((line) => line.variantId)}
+        />
+      )}
 
       {lines.length === 0 && (
-        <s-banner tone="info">No products have been counted yet. Scan a barcode to add the first product.</s-banner>
+        <s-banner tone="info">No products have been counted yet. Use Add Products to select the first variant.</s-banner>
       )}
 
       {fetcher.data?.message && (

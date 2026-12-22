@@ -345,3 +345,14 @@ Manual verification: open Settings, preview the pair, change volume, disable and
 - [ ] Browser/employee verification on desktop, tablet, and mobile: toggle panel, change draft filters without applying, apply AND/OR combinations, remove conditions, clear, sort both directions, check empty state, and navigate away/back to confirm reset.
 
 Automated checks: `node --test app/features/inventory-counts/utils/review-count-filters.test.js` covers Show Only options, comparisons, AND/OR scope, statuses, missing Shopify quantities, stable/absolute sorting, default resets, and source-data immutability. Inventory adjustments and Shopify writes remain unchanged.
+
+## v0.5 — Active count improvements
+
+- [x] Add Products sits immediately left of Remove Products and remains available on an empty sheet.
+- [x] Search Shopify by product title, SKU, or barcode. Expand a title and add individual variants, including tracked variants with zero on hand at the count location.
+- [x] Prevent duplicate additions and freeze the selected variant's current on-hand quantity without changing other snapshots.
+- [x] Update the scan heading and placeholder. Manual lookup searches only the current sheet.
+- [x] Reject missing barcodes in both count types with “Barcode not found in current count.” Clear and refocus the field, use the existing error sound, and leave quantities unchanged.
+- [x] Automated checks with simulated Shopify and database responses cover searches, variant selection, duplicates, zero inventory, scan increments and timestamps, and missing or invalid barcodes.
+- [x] Local Chrome preview at 750 and 1262 px with sample data and simulated Shopify controls verified button alignment, expandable variants, duplicate labeling, and missing-scan feedback and focus.
+- [ ] Confirm search behavior against a live Shopify catalog and test scanner hardware, audible feedback, and embedded desktop and tablet rendering.

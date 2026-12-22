@@ -103,6 +103,7 @@ export async function getInventoryCount(shop, countId) {
           status: true,
           committedUncounted: true,
           unresolvedSource: true,
+          sourceCountIds: true,
           firstScannedAt: true,
         },
         orderBy: { createdAt: "asc" },
@@ -159,7 +160,7 @@ export function createInventoryCount({ shop, configuration, lines }) {
   }));
 }
 
-export async function createNumberedInventoryCount(shop, prepare) {
+export async function createNumberedInventoryCount(shop, prepare, { writeLines, timeout } = {}) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await prisma.$transaction(
@@ -169,7 +170,7 @@ export async function createNumberedInventoryCount(shop, prepare) {
             _max: { countNumber: true },
           });
           const countNumber = (latest._max.countNumber || 0) + 1;
-          return tx.inventoryCount.create({
+          const count = await tx.inventoryCount.create({
             data: {
               shop,
               countNumber,
@@ -178,8 +179,10 @@ export async function createNumberedInventoryCount(shop, prepare) {
             },
             select: { id: true },
           });
+          if (writeLines) await writeLines(tx, count.id);
+          return count;
         },
-        { isolationLevel: "Serializable" },
+        { isolationLevel: "Serializable", timeout },
       );
     } catch (error) {
       if ((error.code === "P2002" || error.code === "P2034") && attempt < 4) {

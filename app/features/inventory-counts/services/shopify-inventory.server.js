@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 export const ALL_PRODUCT_TYPES = "__ALL__";
 export const UNCATEGORIZED_PRODUCT_TYPE = "__UNCATEGORIZED__";
 
@@ -12,6 +14,7 @@ async function graphql(admin, query, variables) {
 
 const CURRENT_INVENTORY_QUANTITIES_QUERY = `#graphql
   query CurrentInventoryQuantities($ids: [ID!]!, $locationId: ID!) {
+    location(id: $locationId) { id }
     nodes(ids: $ids) {
       ... on InventoryItem {
         id
@@ -28,47 +31,128 @@ const CURRENT_INVENTORY_QUANTITIES_QUERY = `#graphql
 `;
 
 const INVENTORY_ITEM_BATCH_SIZE = 250;
+const INVENTORY_REQUEST_ATTEMPTS = 3;
+const MAX_INVENTORY_WAIT_MS = 15_000;
 
-export async function getCurrentInventoryQuantities(
-  admin,
-  locationId,
-  inventoryItemIds,
-) {
-  const uniqueIds = [...new Set(inventoryItemIds.filter(Boolean))];
-  const quantities = Object.fromEntries(uniqueIds.map((id) => [id, null]));
+async function waitForInventoryBudget(cost, requested, elapsed = 0) {
+  const throttle = cost?.throttleStatus;
+  if (!Number.isFinite(requested) || !Number.isFinite(throttle?.currentlyAvailable) || !(throttle.restoreRate > 0)) return;
+  const wait = Math.ceil((requested - throttle.currentlyAvailable) / throttle.restoreRate * 1000) - elapsed;
+  if (wait > MAX_INVENTORY_WAIT_MS) throw new Error("Shopify inventory rate limit requires a longer wait. Try again later.");
+  if (wait > 0) await delay(wait);
+}
 
-  for (let index = 0; index < uniqueIds.length; index += INVENTORY_ITEM_BATCH_SIZE) {
-    const ids = uniqueIds.slice(index, index + INVENTORY_ITEM_BATCH_SIZE);
-    const data = await graphql(admin, CURRENT_INVENTORY_QUANTITIES_QUERY, {
-      ids,
-      locationId,
-    });
-    for (const item of data.nodes) {
-      if (!item?.id || !item.tracked || !item.inventoryLevel) continue;
-      const onHand = item.inventoryLevel.quantities?.find(
-        (quantity) => quantity.name === "on_hand",
-      )?.quantity;
-      if (Number.isInteger(onHand)) quantities[item.id] = onHand;
+function retryAfterMs(value) {
+  if (value == null) return 0;
+  const seconds = Number(value);
+  return Math.max(0, Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now()) || 0;
+}
+
+async function requestInventoryBatch(admin, variables) {
+  for (let attempt = 0; attempt < INVENTORY_REQUEST_ATTEMPTS; attempt += 1) {
+    let body;
+    let status;
+    let retryAfter;
+    let failure;
+    try {
+      const response = await admin.graphql(CURRENT_INVENTORY_QUANTITIES_QUERY, {
+        variables,
+        signal: AbortSignal.timeout(15_000),
+      });
+      status = response.status;
+      retryAfter = response.headers.get("retry-after");
+      body = await response.json();
+    } catch (error) {
+      failure = error;
+      // The Shopify SDK throws for GraphQL and HTTP errors instead of returning a Response.
+      body = error.body ?? error.response?.body;
+      status ??= error.status ?? error.response?.code ?? error.response?.status;
+      retryAfter ??= error.response?.retryAfter ?? error.response?.headers?.get?.("retry-after");
     }
-  }
 
+    const errors = body?.errors?.graphQLErrors ?? body?.errors;
+    const graphQLErrors = Array.isArray(errors) ? errors : [];
+    const hasErrors = Array.isArray(errors) ? errors.length > 0 : Boolean(errors);
+    const codes = graphQLErrors.map((error) => error.extensions?.code);
+    const cost = body?.extensions?.cost;
+    if (codes.includes("MAX_COST_EXCEEDED") ||
+        (codes.includes("THROTTLED") && cost?.requestedQueryCost > cost?.throttleStatus?.maximumAvailable)) {
+      return { split: true };
+    }
+    if (!failure && status >= 200 && status < 300 && !hasErrors && Array.isArray(body?.data?.nodes)) {
+      return { data: body.data, cost };
+    }
+    const transient = status === 429 || status >= 500 ||
+      (graphQLErrors.length > 0 && codes.every((code) => code === "THROTTLED" || code === "INTERNAL_SERVER_ERROR")) ||
+      (!status && (failure instanceof TypeError || ["AbortError", "TimeoutError", "HttpRequestError"].includes(failure?.constructor.name)));
+    if (!transient || attempt === INVENTORY_REQUEST_ATTEMPTS - 1) {
+      throw failure ?? new Error(graphQLErrors[0]?.message || `Shopify inventory request failed (HTTP ${status}).`);
+    }
+    const wait = Math.max(250 * 2 ** attempt, retryAfterMs(retryAfter));
+    if (wait > MAX_INVENTORY_WAIT_MS) throw new Error("Shopify inventory rate limit requires a longer wait. Try again later.");
+    const receivedAt = Date.now();
+    await delay(wait);
+    await waitForInventoryBudget(cost, cost?.requestedQueryCost, Date.now() - receivedAt);
+  }
+}
+
+async function readLocationQuantities(admin, locationId, ids, budget, unstockedQuantity) {
+  const quantities = Object.fromEntries(ids.map((id) => [id, null]));
+  for (let offset = 0; offset < ids.length;) {
+    const batch = ids.slice(offset, offset + budget.batchSize);
+    if (budget.cost) {
+      await waitForInventoryBudget(budget.cost, budget.cost.requestedQueryCost, Date.now() - budget.receivedAt);
+    }
+    const result = await requestInventoryBatch(admin, { ids: batch, locationId });
+    if (result.split) {
+      if (batch.length === 1) throw new Error("Shopify inventory query exceeds the available cost limit.");
+      budget.batchSize = Math.floor(batch.length / 2);
+      continue;
+    }
+    if (result.data.location?.id !== locationId) {
+      throw new Error("A Shopify inventory location is no longer available.");
+    }
+    budget.cost = result.cost;
+    budget.receivedAt = Date.now();
+    for (const item of result.data.nodes) {
+      if (!item?.id || item.tracked !== true || !Object.hasOwn(quantities, item.id)) continue;
+      if (item.inventoryLevel === null) {
+        quantities[item.id] = unstockedQuantity;
+        continue;
+      }
+      const onHand = item.inventoryLevel?.quantities?.find((entry) => entry.name === "on_hand")?.quantity;
+      if (isInventoryInteger(onHand)) quantities[item.id] = onHand;
+    }
+    offset += batch.length;
+  }
   return quantities;
+}
+
+function isInventoryInteger(value) {
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+}
+
+export function getCurrentInventoryQuantities(admin, locationId, inventoryItemIds) {
+  const ids = [...new Set(inventoryItemIds.filter(Boolean))];
+  return readLocationQuantities(admin, locationId, ids, { batchSize: INVENTORY_ITEM_BATCH_SIZE }, null);
 }
 
 export async function getMergedInventoryQuantities(admin, sources, inventoryItemIds) {
   const locationIds = [...new Set(sources.map((source) => source.locationId))];
-  const totals = Object.fromEntries(inventoryItemIds.map((id) => [id, 0]));
+  const ids = [...new Set(inventoryItemIds.filter(Boolean))];
+  if (ids.length && (!locationIds.length || locationIds.some((id) => !id))) {
+    throw new Error("A Shopify inventory location is no longer available.");
+  }
+  const totals = Object.fromEntries(ids.map((id) => [id, 0]));
+  const budget = { batchSize: INVENTORY_ITEM_BATCH_SIZE };
   for (const locationId of locationIds) {
-    const quantities = await getCurrentInventoryQuantities(admin, locationId, inventoryItemIds);
-    for (const id of inventoryItemIds) {
-      totals[id] = totals[id] == null || quantities[id] == null
-        ? null
-        : totals[id] + quantities[id];
+    const quantities = await readLocationQuantities(admin, locationId, ids, budget, 0);
+    for (const id of ids) {
+      totals[id] = totals[id] == null || quantities[id] == null ? null : totals[id] + quantities[id];
     }
   }
-  // PostgreSQL integer columns also bound the sum of Shopify quantities.
-  for (const id of inventoryItemIds) {
-    if (totals[id] < -2147483648 || totals[id] > 2147483647) totals[id] = null;
+  for (const id of ids) {
+    if (!isInventoryInteger(totals[id])) totals[id] = null;
   }
   return totals;
 }
@@ -263,7 +347,7 @@ export function summarizeSnapshot(lines) {
 
 const ADD_PRODUCT_VARIANTS_QUERY = `#graphql
   query AddProductVariants($query: String!, $locationId: ID!) {
-    productVariants(first: 20, query: $query) {
+    productVariants(first: 50, query: $query) {
       nodes {
         id
         title
@@ -301,19 +385,10 @@ const ADD_PRODUCT_VARIANT_QUERY = `#graphql
   }
 `;
 
-const EXACT_BARCODE_VARIANTS_QUERY = `#graphql
-  query ExactBarcodeVariants($query: String!, $locationId: ID!) {
-    productVariants(first: 20, query: $query) {
-      nodes {
-        id title sku barcode
-        product { id title productType vendor status }
-        inventoryItem {
-          id tracked
-          inventoryLevel(locationId: $locationId) {
-            quantities(names: ["on_hand"]) { name quantity }
-          }
-        }
-      }
+const PRODUCT_TITLE_QUERY = `#graphql
+  query CountProductsByTitle($query: String!) {
+    products(first: 20, query: $query) {
+      nodes { legacyResourceId }
     }
   }
 `;
@@ -361,16 +436,20 @@ export async function searchShopifyVariants(admin, locationId, rawSearch) {
   const search = rawSearch.trim();
   if (!search) return [];
   const quoted = quoteSearchValue(search);
-  const queries = [
-    `product_status:active AND barcode:${quoted}`,
-    `product_status:active AND sku:${quoted}`,
-  ];
-  if (search.length >= 2) {
-    queries.push(`product_status:active AND title:${quoted}*`);
-  }
-  const groups = await Promise.all(
-    queries.map((query) => searchVariants(admin, locationId, query)),
-  );
+  const prefix = search.replace(/[\\:()"'*]/g, "\\$&");
+  const code = /\s/.test(search) ? quoted : prefix;
+  const title = prefix.split(/\s+/).map((word) => "title:" + word + "*").join(" AND ");
+  // Search parent titles separately so option names don't substitute for product titles.
+  const [exact, partial, parents] = await Promise.all([
+    searchVariants(admin, locationId, `product_status:active AND (barcode:${quoted} OR sku:${quoted})`),
+    searchVariants(admin, locationId, `product_status:active AND (barcode:${code}* OR sku:${code}*)`),
+    graphql(admin, PRODUCT_TITLE_QUERY, { query: "status:active AND " + title }),
+  ]);
+  const products = parents.products.nodes.map((node) => "product_id:" + node.legacyResourceId);
+  const byTitle = products.length
+    ? await searchVariants(admin, locationId, `product_status:active AND (${products.join(" OR ")})`)
+    : [];
+  const groups = [exact, partial, byTitle];
   const results = [];
   const seen = new Set();
   for (const group of groups) {
@@ -380,7 +459,6 @@ export async function searchShopifyVariants(admin, locationId, rawSearch) {
       if (!normalized) continue;
       seen.add(variant.id);
       results.push(normalized);
-      if (results.length === 20) return results;
     }
   }
   return results;
@@ -414,74 +492,4 @@ export async function getShopifyVariantForAddition(admin, locationId, variantId)
     throw error;
   }
   return normalized;
-}
-
-function barcodeLookupError(message, code, details) {
-  const error = new Error(message);
-  error.userMessage = message;
-  error.code = code;
-  if (details) error.details = details;
-  return error;
-}
-
-export async function getShopifyVariantByExactBarcode(admin, locationId, rawBarcode) {
-  const barcode = String(rawBarcode ?? "").trim();
-  const data = await graphql(admin, EXACT_BARCODE_VARIANTS_QUERY, {
-    query: `barcode:${quoteSearchValue(barcode)}`,
-    locationId,
-  });
-  const matches = data.productVariants.nodes.filter(
-    (variant) => variant.barcode?.trim() === barcode,
-  );
-  if (matches.length === 0) {
-    throw barcodeLookupError("Barcode not found in Shopify.", "SHOPIFY_BARCODE_NOT_FOUND");
-  }
-  if (matches.length > 1) {
-    throw barcodeLookupError(
-      "Multiple Shopify variants use this barcode.",
-      "DUPLICATE_SHOPIFY_BARCODE",
-      matches.map((variant) => ({
-        productTitle: variant.product.title,
-        variantTitle: variant.title || null,
-        sku: variant.sku?.trim() || null,
-      })),
-    );
-  }
-  const variant = matches[0];
-  if (variant.product.status !== "ACTIVE") {
-    throw barcodeLookupError("Product is not active in Shopify.", "INACTIVE_PRODUCT");
-  }
-  if (!variant.inventoryItem?.tracked) {
-    throw barcodeLookupError(
-      "Inventory tracking is not enabled for this product.",
-      "INVENTORY_NOT_TRACKED",
-    );
-  }
-  if (!variant.inventoryItem.inventoryLevel) {
-    throw barcodeLookupError(
-      "This product is not stocked at the selected location.",
-      "NOT_STOCKED_AT_LOCATION",
-    );
-  }
-  const onHand = variant.inventoryItem.inventoryLevel.quantities?.find(
-    (quantity) => quantity.name === "on_hand",
-  )?.quantity;
-  if (!Number.isInteger(onHand)) {
-    throw barcodeLookupError(
-      "Shopify on-hand quantity could not be loaded for this product.",
-      "MISSING_ON_HAND",
-    );
-  }
-  return {
-    inventoryItemId: variant.inventoryItem.id,
-    productId: variant.product.id,
-    variantId: variant.id,
-    productTitle: variant.product.title,
-    variantTitle: variant.title || null,
-    vendor: variant.product.vendor || null,
-    productType: variant.product.productType?.trim() || null,
-    sku: variant.sku?.trim() || null,
-    barcode,
-    startingQuantity: onHand,
-  };
 }

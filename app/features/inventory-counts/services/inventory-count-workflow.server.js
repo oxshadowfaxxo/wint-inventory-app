@@ -128,13 +128,25 @@ export async function finishInventoryCount({ shop, countId, commitUncounted, not
   });
 }
 
+export const INVENTORY_LINE_BATCH_SIZE = 2_000;
+
+function reviewQuantity(quantities, inventoryItemId) {
+  const value = Object.hasOwn(quantities, inventoryItemId) ? quantities[inventoryItemId] : null;
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : null;
+}
+
 export async function refreshReviewInventory({ shop, countId, quantities }) {
   const refreshedAt = new Date();
   return prisma.$transaction(async (tx) => {
+    // Lock the parent before reading or writing its lines. The status predicate
+    // is rechecked after any concurrent transition holding the same row lock.
+    const updated = await tx.inventoryCount.updateMany({
+      where: { id: countId, shop, status: "REVIEW" },
+      data: { reviewInventoryRefreshedAt: refreshedAt },
+    });
     const count = await tx.inventoryCount.findFirst({
       where: { id: countId, shop },
       select: {
-        status: true,
         countType: true,
         lines: { select: { id: true, inventoryItemId: true } },
       },
@@ -142,44 +154,33 @@ export async function refreshReviewInventory({ shop, countId, quantities }) {
     if (!count) {
       throw new InventoryCountWorkflowError("Inventory count not found.", "NOT_FOUND");
     }
-    if (count.status !== "REVIEW") {
+    if (!updated.count) {
+      throw new InventoryCountWorkflowError("This count is no longer in review.", "NOT_IN_REVIEW");
+    }
+
+    const rows = count.lines.map(({ id, inventoryItemId }) => ({
+      id,
+      quantity: reviewQuantity(quantities, inventoryItemId),
+    }));
+    if (count.countType === "MERGED" && rows.some((row) => row.quantity === null)) {
       throw new InventoryCountWorkflowError(
-        "This count is no longer in review.",
-        "NOT_IN_REVIEW",
+        "Some Shopify quantities are unavailable. The previous snapshot was preserved.",
       );
     }
 
-    if (count.countType === "MERGED") {
-      if (count.lines.some((line) => !Number.isInteger(quantities[line.inventoryItemId]))) {
-        throw new InventoryCountWorkflowError(
-          "Some Shopify quantities are unavailable. The previous snapshot was preserved.",
-        );
-      }
-      const updated = await tx.inventoryCount.updateMany({
-        where: { id: countId, shop, status: "REVIEW" },
-        data: { reviewInventoryRefreshedAt: refreshedAt },
-      });
-      if (!updated.count) {
-        throw new InventoryCountWorkflowError("This count is no longer in review.");
-      }
+    for (let offset = 0; offset < rows.length; offset += INVENTORY_LINE_BATCH_SIZE) {
+      const batch = JSON.stringify(rows.slice(offset, offset + INVENTORY_LINE_BATCH_SIZE));
+      await tx.$executeRaw`
+        UPDATE "InventoryCountLine" AS line
+        SET "reviewShopifyQuantity" = batch.quantity,
+            "reviewShopifyRefreshedAt" = ${refreshedAt},
+            "updatedAt" = ${refreshedAt}
+        FROM jsonb_to_recordset(${batch}::jsonb) AS batch(id text, quantity integer)
+        WHERE line."inventoryCountId" = ${countId} AND line.id = batch.id
+      `;
     }
-
-    for (const line of count.lines) {
-      const quantity = quantities[line.inventoryItemId];
-      await tx.inventoryCountLine.update({
-        where: { id: line.id },
-        data: {
-          reviewShopifyQuantity: Number.isInteger(quantity) ? quantity : null,
-          reviewShopifyRefreshedAt: refreshedAt,
-        },
-      });
-    }
-    await tx.inventoryCount.update({
-      where: { id: countId },
-      data: { reviewInventoryRefreshedAt: refreshedAt },
-    });
     return { refreshedAt };
-  });
+  }, { timeout: 30_000 });
 }
 
 export function friendlyWorkflowError(error) {
@@ -220,7 +221,7 @@ async function incrementScannedLine({ shop, countId, lineId }) {
   });
 }
 
-export async function scanInventoryCountBarcode({ shop, countId, barcode, findShopifyVariant }) {
+export async function scanInventoryCountBarcode({ shop, countId, barcode }) {
   const trimmedBarcode = String(barcode ?? "").trim();
   if (!trimmedBarcode) {
     throw new InventoryCountWorkflowError("Scan or enter a barcode.", "BARCODE_REQUIRED");
@@ -253,49 +254,7 @@ export async function scanInventoryCountBarcode({ shop, countId, barcode, findSh
     const line = await incrementScannedLine({ shop, countId, lineId: matches[0].id });
     return { line, barcode: trimmedBarcode };
   }
-  if (count.countType !== "BLANK_SCAN") {
-      throw new InventoryCountWorkflowError("Barcode not found in this count.", "BARCODE_NOT_FOUND");
-  }
-  const variant = await findShopifyVariant(trimmedBarcode);
-  try {
-    const now = new Date();
-    const line = await prisma.$transaction(async (tx) => {
-      const currentCount = await tx.inventoryCount.findFirst({
-        where: { id: countId, shop, status: "COUNTING", countType: "BLANK_SCAN" },
-        select: { id: true },
-      });
-      if (!currentCount) {
-        throw new InventoryCountWorkflowError("This count is not currently in counting mode.");
-      }
-      return tx.inventoryCountLine.create({
-        data: {
-          inventoryCountId: countId,
-          ...variant,
-          countedQuantity: 1,
-          status: "COUNTED",
-          firstScannedAt: now,
-          lastScannedAt: now,
-          committedUncounted: false,
-        },
-        select: { id: true, productTitle: true, variantTitle: true, countedQuantity: true },
-      });
-    });
-    return { line, barcode: trimmedBarcode };
-  } catch (error) {
-    if (error.code !== "P2002") throw error;
-    const racedLine = await prisma.inventoryCountLine.findUnique({
-      where: {
-        inventoryCountId_inventoryItemId: {
-          inventoryCountId: countId,
-          inventoryItemId: variant.inventoryItemId,
-        },
-      },
-      select: { id: true },
-    });
-    if (!racedLine) throw error;
-    const line = await incrementScannedLine({ shop, countId, lineId: racedLine.id });
-    return { line, barcode: trimmedBarcode };
-  }
+  throw new InventoryCountWorkflowError("Barcode not found in current count.", "BARCODE_NOT_FOUND");
 }
 
 const MAX_COUNTED_QUANTITY = 2147483647;

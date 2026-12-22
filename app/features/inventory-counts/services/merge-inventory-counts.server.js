@@ -6,6 +6,9 @@ import { InventoryCountWorkflowError } from "./inventory-count-workflow.server";
 import { mergeSourceStatuses } from "../utils/merge-eligibility";
 import { isInventoryCountLineResolved } from "../utils/inventory-count-progress";
 
+// Keep createMany below Prisma’s PostgreSQL bind-parameter budget.
+const MERGED_LINE_INSERT_BATCH_SIZE = 1_500;
+
 const metadataFields = [
   "inventoryItemId", "productId", "variantId", "productTitle", "variantTitle",
   "vendor", "productType", "sku", "barcode",
@@ -26,7 +29,17 @@ export async function prepareInventoryMerge(shop, sourceIds, db = prisma) {
     select: {
       id: true, countNumber: true, name: true, locationId: true,
       locationName: true, area: true, startedAt: true, createdAt: true,
-      lines: { orderBy: [{ updatedAt: "asc" }, { id: "asc" }] },
+      lines: {
+        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+        select: {
+          ...Object.fromEntries(metadataFields.map((field) => [field, true])),
+          updatedAt: true,
+          countedQuantity: true,
+          status: true,
+          committedUncounted: true,
+          firstScannedAt: true,
+        },
+      },
     },
     orderBy: { countNumber: "asc" },
   });
@@ -49,7 +62,7 @@ export async function prepareInventoryMerge(shop, sourceIds, db = prisma) {
     for (const line of count.lines) {
       const id = line.inventoryItemId;
       const item = items.get(id) ?? {
-        latest: line, quantity: 0, locations: new Set(), occurrences: 0,
+        latest: line, quantity: 0, locations: new Set(), sourceCountIds: [],
         unresolved: false, committed: false,
       };
       const quantity = line.countedQuantity;
@@ -58,7 +71,7 @@ export async function prepareInventoryMerge(shop, sourceIds, db = prisma) {
       }
       if (item.locations.has(count.locationId)) sameLocationOverlap = true;
       item.locations.add(count.locationId);
-      item.occurrences += 1;
+      item.sourceCountIds.push(count.id);
       item.quantity += quantity;
       totalCounted += quantity;
       item.unresolved ||= !isInventoryCountLineResolved(line);
@@ -71,6 +84,7 @@ export async function prepareInventoryMerge(shop, sourceIds, db = prisma) {
 
   const lines = Array.from(items.values(), (item) => ({
     ...Object.fromEntries(metadataFields.map((key) => [key, item.latest[key]])),
+    sourceCountIds: item.sourceCountIds,
     countedQuantity: item.quantity,
     status: item.unresolved || item.committed ? "UNCOUNTED" : "COUNTED",
     unresolvedSource: item.unresolved,
@@ -81,7 +95,7 @@ export async function prepareInventoryMerge(shop, sourceIds, db = prisma) {
     locationCount,
     variants: lines.length,
     totalCounted,
-    overlappingVariants: [...items.values()].filter((item) => item.occurrences > 1).length,
+    overlappingVariants: [...items.values()].filter((item) => item.sourceCountIds.length > 1).length,
     sameLocationOverlap,
     differentDates: dates.size > 1,
     hasUncounted,
@@ -104,6 +118,12 @@ export async function createMergedInventoryCount({ admin, shop, sourceIds, versi
     admin, snapshot.sources, snapshot.lines.map((line) => line.inventoryItemId),
   );
   const refreshedAt = new Date();
+  const lines = snapshot.lines.map((line) => ({
+    ...line,
+    startingQuantity: quantities[line.inventoryItemId],
+    reviewShopifyQuantity: quantities[line.inventoryItemId],
+    reviewShopifyRefreshedAt: refreshedAt,
+  }));
   return createNumberedInventoryCount(shop, async (tx) => {
     const current = await prepareInventoryMerge(shop, sourceIds, tx);
     verifyVersion(current);
@@ -122,14 +142,16 @@ export async function createMergedInventoryCount({ admin, shop, sourceIds, versi
       startedAt: refreshedAt,
       reviewInventoryRefreshedAt: refreshedAt,
       sources: { create: current.sources },
-      lines: {
-        create: current.lines.map((line) => ({
-          ...line,
-          startingQuantity: quantities[line.inventoryItemId],
-          reviewShopifyQuantity: quantities[line.inventoryItemId],
-          reviewShopifyRefreshedAt: refreshedAt,
-        })),
-      },
     };
+  }, {
+    timeout: 30_000,
+    async writeLines(tx, countId) {
+      for (let offset = 0; offset < lines.length; offset += MERGED_LINE_INSERT_BATCH_SIZE) {
+        await tx.inventoryCountLine.createMany({
+          data: lines.slice(offset, offset + MERGED_LINE_INSERT_BATCH_SIZE)
+            .map((line) => ({ ...line, inventoryCountId: countId })),
+        });
+      }
+    },
   });
 }

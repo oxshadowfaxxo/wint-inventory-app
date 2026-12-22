@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  data,
   Form,
   useActionData,
   useLoaderData,
@@ -8,7 +9,6 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { CountingProductsTable } from "../features/inventory-counts/components/CountingProductsTable";
-import { AddProductSearch } from "../features/inventory-counts/components/AddProductSearch";
 import { getInventoryCount } from "../features/inventory-counts/services/inventory-counts.server";
 import {
   finishInventoryCount,
@@ -23,8 +23,6 @@ import {
 import {
   getCurrentInventoryQuantities,
   getShopifyVariantForAddition,
-  getShopifyVariantByExactBarcode,
-  searchShopifyVariants,
 } from "../features/inventory-counts/services/shopify-inventory.server";
 import { formatInventoryCountNumber } from "../features/inventory-counts/utils/inventory-count-number";
 
@@ -44,6 +42,29 @@ export const loader = async ({ request, params }) => {
     },
   };
 };
+
+// A network or router rejection can happen before the action returns form data.
+export async function clientAction({ request, serverAction }) {
+  const submission = request.clone();
+  try {
+    return await serverAction();
+  } catch (error) {
+    if (
+      request.signal.aborted ||
+      error?.status === 401 ||
+      error?.status === 403 ||
+      (error?.status >= 300 && error.status < 400)
+    ) {
+      throw error;
+    }
+    const form = await submission.formData();
+    if (form.get("intent") !== "add-product") throw error;
+    return data(
+      { error: "Could not confirm the addition. Check the count and try again." },
+      { status: error?.status || 502 },
+    );
+  }
+}
 
 export const action = async ({ request, params }) => {
   const { admin, session, redirect } = await authenticate.admin(request);
@@ -78,8 +99,6 @@ export const action = async ({ request, params }) => {
           shop: session.shop,
           countId,
           barcode,
-          findShopifyVariant: (exactBarcode) =>
-            getShopifyVariantByExactBarcode(admin, count.locationId, exactBarcode),
         });
         return { scan };
       } catch (error) {
@@ -106,22 +125,14 @@ export const action = async ({ request, params }) => {
         message: `${removedCount} ${removedCount === 1 ? "product" : "products"} removed from the count.`,
       };
     }
-    if (intent === "search-shopify") {
-      const count = await getInventoryCount(session.shop, countId);
-      if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
-        return { error: "This count is not in counting mode.", searched: true };
-      }
-      const search = String(formData.get("search") || "").trim();
-      if (!search)
-        return { error: "Enter a Shopify product search.", searched: true };
-      const results = await searchShopifyVariants(
-        admin,
-        count.locationId,
-        search,
-      );
-      return { results, searched: true };
-    }
     if (intent === "add-product") {
+      const variantId = String(formData.get("variantId") || "");
+      if (
+        formData.get("countId") !== countId ||
+        !/^gid:\/\/shopify\/ProductVariant\/[1-9]\d*$/.test(variantId)
+      ) {
+        return { error: "Select a valid variant for this count." };
+      }
       const count = await getInventoryCount(session.shop, countId);
       if (!count || count.status !== "COUNTING" || count.countType === "MERGED") {
         return { error: "This count is not in counting mode." };
@@ -129,7 +140,7 @@ export const action = async ({ request, params }) => {
       const variant = await getShopifyVariantForAddition(
         admin,
         count.locationId,
-        String(formData.get("variantId") || ""),
+        variantId,
       );
       await addProductToInventoryCount({
         shop: session.shop,
@@ -178,6 +189,7 @@ export const action = async ({ request, params }) => {
     }
     return { error: "Choose a valid inventory count action." };
   } catch (error) {
+    if (intent === "add-product" && error instanceof Response) throw error;
     if (error.userMessage) {
       console.error("Shopify Add Product validation failed", {
         shop: session.shop,
@@ -327,11 +339,6 @@ export default function InventoryCountCountingPage() {
       <s-section heading="Products">
         <CountingProductsTable countId={count.id} countType={count.countType} lines={count.lines} />
       </s-section>
-
-      <AddProductSearch
-        countId={count.id}
-        existingVariantIds={count.lines.map((line) => line.variantId)}
-      />
 
       <s-section heading="Notes">
         <s-text-area

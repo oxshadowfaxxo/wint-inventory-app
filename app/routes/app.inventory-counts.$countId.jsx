@@ -13,6 +13,8 @@ import { authenticate } from "../shopify.server";
 import { CountLinesTable } from "../features/inventory-counts/components/CountLinesTable";
 import { ReviewCountProducts } from "../features/inventory-counts/components/ReviewCountProducts";
 import detailStyles from "../features/inventory-counts/components/count-detail.module.css";
+import prisma from "../db.server";
+import { reconstructMissingSources } from "../features/inventory-counts/services/line-sources.server";
 import { getInventoryCount } from "../features/inventory-counts/services/inventory-counts.server";
 import {
   calculateCountProgress,
@@ -78,6 +80,7 @@ export const loader = async ({ request, params }) => {
         ? null
         : calculateVariance(progress.quantityCounted, currentExpected ?? progress.totalQuantity),
       currentExpected,
+      reconstructedSources: merged && await reconstructMissingSources(count, session.shop, prisma),
     },
     initialRefreshFailed:
       new URL(request.url).searchParams.get("reviewRefresh") === "failed",
@@ -340,6 +343,12 @@ export default function InventoryCountDetailPage() {
       {merged && (
         <>
           <s-section heading="Source Counts">
+            {count.reconstructedSources && (
+              <p>
+                Some product references were reconstructed from current source counts
+                and may differ from the original merge. A dash means no match was found.
+              </p>
+            )}
             <ul>
               {count.sources.map((source) => (
                 <li key={source.sourceCountId}>
@@ -373,7 +382,12 @@ export default function InventoryCountDetailPage() {
         {count.lines.length === 0 ? (
           <s-paragraph>No products in this inventory count.</s-paragraph>
         ) : count.status === "REVIEW" || merged ? (
-          <ReviewCountProducts key={count.id} lines={count.lines} searchable={merged} />
+          <ReviewCountProducts
+            key={count.id}
+            lines={count.lines}
+            searchable={merged}
+            sources={merged ? count.sources : undefined}
+          />
         ) : (
           <CountLinesTable key={count.id} lines={count.lines} countStatus={count.status} />
         )}

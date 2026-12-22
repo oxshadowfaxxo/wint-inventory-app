@@ -20,7 +20,6 @@ export function ScanOrSearchInput({
   lines,
   scanningDisabled,
   onLocateLine,
-  allowUnknownBarcode = false,
 }) {
   const fetcher = useFetcher();
   useAudioUnlock();
@@ -117,10 +116,6 @@ export function ScanOrSearchInput({
         matchingProducts: fetcher.data?.matchingProducts,
       });
     }
-    setValue("");
-    valueRef.current = "";
-    setOpen(false);
-    setActiveIndex(-1);
     const scannerStillOwnsFocus =
       document.activeElement === inputRef.current ||
       document.activeElement === document.body;
@@ -161,7 +156,9 @@ export function ScanOrSearchInput({
     const query = valueRef.current.trim();
     if (!query) return;
     const barcodeMatches = exactBarcodeMatches(lines, query);
-    if (barcodeMatches.length > 0 || allowUnknownBarcode) {
+    const submittedScan =
+      activeIndex < 0 && (scannerCandidate.current || !matches.length);
+    if (!scanningDisabled && (barcodeMatches.length > 0 || submittedScan)) {
       queueBarcode(query);
       return;
     }
@@ -175,8 +172,11 @@ export function ScanOrSearchInput({
   }
 
   function handleKeyDown(event) {
+    if (["ArrowUp", "ArrowDown", "Escape"].includes(event.key)) {
+      resetScannerTracking();
+    }
     const isTerminator = event.key === "Enter" || event.key === "Tab";
-    if (isTerminator && performance.now() < suppressTerminatorUntil.current) {
+    if (isTerminator && !valueRef.current && performance.now() < suppressTerminatorUntil.current) {
       event.preventDefault();
       return;
     }
@@ -237,20 +237,14 @@ export function ScanOrSearchInput({
     const query = nextValue.trim();
     if (!query || scanningDisabled) return;
 
-    if (exactBarcodeMatches(lines, query).length > 0) {
-      queueBarcode(query);
-      return;
-    }
-
+    // Wait for the full scan. A shorter barcode may prefix a missing one.
     if (
-      allowUnknownBarcode &&
-      scannerCandidate.current &&
-      query.length >= MIN_SCANNER_CHARACTERS
+      (scannerCandidate.current && query.length >= MIN_SCANNER_CHARACTERS) ||
+      (!previousValue && nextValue.length > 1 && exactBarcodeMatches(lines, query).length > 0)
     ) {
       scanIdleTimer.current = window.setTimeout(() => {
         if (
           document.activeElement === inputRef.current &&
-          scannerCandidate.current &&
           valueRef.current.trim() === query
         ) {
           queueBarcode(query);
@@ -263,7 +257,7 @@ export function ScanOrSearchInput({
     <div className={styles.scanner}>
       <form onSubmit={handleSubmit}>
         <label className={styles.label} htmlFor="scan-or-search-input">
-          Scan or Search
+          Scan Barcode - or Search Current Counts
         </label>
         <input
           ref={inputRef}
@@ -280,7 +274,7 @@ export function ScanOrSearchInput({
               : undefined
           }
           value={value}
-          placeholder="Scan barcode or search product, SKU, or barcode"
+          placeholder="Scan barcode or search current count by title, SKU, or barcode"
           autoComplete="off"
           onChange={handleChange}
           onKeyDown={handleKeyDown}
@@ -328,7 +322,6 @@ export function ScanOrSearchInput({
               <span>
                 No products in this count match &quot;{value.trim()}&quot;.
               </span>
-              <s-button href="#add-product">Add Product</s-button>
             </div>
           )}
         </div>

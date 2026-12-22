@@ -117,6 +117,7 @@ model InventoryCountLine {
   startingQuantity         Int?
   countedQuantity          Int                  @default(0)
   committedUncounted       Boolean              @default(false)
+  sourceCountIds           Json?
   unresolvedSource         Boolean              @default(false)
   approvedQuantity         Int?
   reviewShopifyQuantity    Int?
