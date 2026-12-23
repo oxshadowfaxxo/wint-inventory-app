@@ -27,23 +27,12 @@ import {
   setInventoryCountArchived,
   transitionInventoryCount,
 } from "../features/inventory-counts/services/inventory-count-workflow.server";
-import { mergedCountCsv } from "../features/inventory-counts/utils/merged-count-csv";
 import { getCurrentInventoryQuantities, getMergedInventoryQuantities } from "../features/inventory-counts/services/shopify-inventory.server";
 
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
-
-function exportMergedCount(count) {
-  const csv = mergedCountCsv(count.lines);
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `count-${count.countNumber}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function formatDateTime(value) {
   return value ? dateTimeFormatter.format(new Date(value)) : "—";
@@ -165,6 +154,21 @@ export default function InventoryCountDetailPage() {
   const actionData = useActionData();
   const merged = count.countType === "MERGED";
   const navigate = useNavigate();
+  const [exporting, setExporting] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+  async function exportCount() {
+    if (exporting) return;
+    setExporting(true);
+    setExportFailed(false);
+    try {
+      const { downloadCountWorkbook } = await import("../features/inventory-counts/utils/count-workbook");
+      await downloadCountWorkbook(count);
+    } catch {
+      setExportFailed(true);
+    } finally {
+      setExporting(false);
+    }
+  }
   const [compactActions, setCompactActions] = useState(false);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 50rem)");
@@ -311,6 +315,12 @@ export default function InventoryCountDetailPage() {
             {merged && <s-text>Refreshed Shopify: {count.currentExpected ?? "—"}</s-text>}
             <s-text>Variance: {formatVariance(count.variance)}</s-text>
           </s-stack>
+          <s-stack direction="block" gap="small">
+            <s-button type="button" disabled={exporting} onClick={exportCount}>
+              {exporting ? "Preparing Excel workbook..." : "Export to Excel"}
+            </s-button>
+            {exportFailed && <s-banner tone="critical">Could not export this count. Reload the page and try again.</s-banner>}
+          </s-stack>
         </s-stack>
       </s-section>
 
@@ -376,7 +386,6 @@ export default function InventoryCountDetailPage() {
               <input type="hidden" name="intent" value={count.archivedAt ? "restore" : "archive"} />
               <s-stack direction="inline" gap="base">
                 <s-button type="submit">{count.archivedAt ? "Restore Count" : "Archive Count"}</s-button>
-                <s-button type="button" onClick={() => exportMergedCount(count)}>Export CSV</s-button>
               </s-stack>
             </Form>
           </s-section>

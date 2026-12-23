@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getCurrentInventoryQuantities, getMergedInventoryQuantities } from "./shopify-inventory.server.js";
-import { mergedCountCsv } from "../utils/merged-count-csv.js";
 
 function mockAdmin(levels) {
   const calls = [];
@@ -130,22 +129,4 @@ test("an unsuccessful Shopify request propagates an error", async () => {
   };
   await assert.rejects(getMergedInventoryQuantities(admin, [{ locationId: "museum" }], ["A"]), /Unavailable/);
   assert.equal(attempts, 1);
-});
-
-test("merged CSV preserves counted zero and negative variance, and escapes text", () => {
-  const line = {
-    inventoryItemId: "item",
-    productTitle: 'Test, "product"',
-    sku: "=1+1",
-    countedQuantity: 0,
-    startingQuantity: 5,
-    reviewShopifyQuantity: 3,
-    status: "UNCOUNTED",
-    unresolvedSource: true,
-    committedUncounted: false,
-  };
-  const rows = mergedCountCsv([line]).split("\r\n");
-  assert.match(rows[1], /"Test, ""product"""/);
-  assert.match(rows[1], /"'=1\+1"/);
-  assert.match(rows[1], /"5","0","3","-2","-5","UNCOUNTED","true","false"$/);
 });

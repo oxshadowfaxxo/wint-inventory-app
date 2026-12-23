@@ -48,14 +48,14 @@ function retryAfterMs(value) {
   return Math.max(0, Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now()) || 0;
 }
 
-async function requestInventoryBatch(admin, variables) {
+async function requestInventoryBatch(admin, variables, query = CURRENT_INVENTORY_QUANTITIES_QUERY) {
   for (let attempt = 0; attempt < INVENTORY_REQUEST_ATTEMPTS; attempt += 1) {
     let body;
     let status;
     let retryAfter;
     let failure;
     try {
-      const response = await admin.graphql(CURRENT_INVENTORY_QUANTITIES_QUERY, {
+      const response = await admin.graphql(query, {
         variables,
         signal: AbortSignal.timeout(15_000),
       });
@@ -94,6 +94,42 @@ async function requestInventoryBatch(admin, variables) {
     await delay(wait);
     await waitForInventoryBudget(cost, cost?.requestedQueryCost, Date.now() - receivedAt);
   }
+}
+
+const EXPORT_COSTS_QUERY = `#graphql
+  query InventoryExportCosts($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on InventoryItem { id unitCost { amount currencyCode } }
+    }
+  }
+`;
+
+export async function getExportCosts(admin, itemIds) {
+  const ids = [...new Set(itemIds)];
+  const costs = {};
+  let size = INVENTORY_ITEM_BATCH_SIZE;
+  for (let offset = 0; offset < ids.length;) {
+    const batch = ids.slice(offset, offset + size);
+    try {
+      const result = await requestInventoryBatch(admin, { ids: batch }, EXPORT_COSTS_QUERY);
+      if (result.split && size > 1) {
+        size = Math.floor(size / 2);
+        continue;
+      }
+      for (const item of result.data?.nodes ?? []) {
+        const cost = item?.unitCost;
+        if (cost?.currencyCode !== "USD" || cost.amount == null || String(cost.amount).trim() === "") continue;
+        const amount = Number(cost.amount);
+        if (Number.isFinite(amount)) costs[item.id] = amount;
+      }
+    } catch (error) {
+      if (error instanceof Response) throw error;
+      // Cost access is optional. The workbook flags missing prices as incomplete.
+      console.warn("Inventory export cost batch unavailable", { size: batch.length });
+    }
+    offset += batch.length;
+  }
+  return costs;
 }
 
 async function readLocationQuantities(admin, locationId, ids, budget, unstockedQuantity) {

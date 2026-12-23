@@ -218,13 +218,17 @@
 
 ## Phase 8 --- Audit & Reporting
 
-### CSV
+### Excel export
 
--   [ ] Export Count Summary CSV
--   [ ] Export complete product-level count
--   [ ] Include original quantity, counted quantity, variance, SKU,
-    barcode, vendor, product type, location, area, employee, count
-    number, and timestamps
+-   [x] Export standard and merged counts to Count-NNN.xlsx with Count Summary and Inventory Details
+-   [x] Include Source Counts for merges with original employees, dates, units and notes
+-   [x] Preserve text identifiers, local dates, numeric quantities and USD formats
+-   [x] Calculate inventory change from frozen starting quantities and exclude unresolved lines from variance
+-   [x] Read current USD unit costs in batches and flag incomplete financial totals
+-   [x] Freeze detail headers and size columns to content
+
+### Other reports
+
 -   [ ] Adjustment CSV
 -   [ ] Unknown barcode report
 
@@ -296,7 +300,7 @@
 3.  **Add variance filters, conflict flags, and discrepancy review controls**
 4.  **Build selected-product recount/discrepancy workflow**
 5.  **Build adjustment approval/preview workflow**
-6.  **Build CSV audit export**
+6.  **Excel inventory audit export complete**
 7.  **Only then enable Shopify inventory adjustments**
 
 ## Current Overall Status

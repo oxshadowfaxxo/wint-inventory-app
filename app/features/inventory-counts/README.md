@@ -80,7 +80,7 @@ The unified lookup does not filter or reorder the table, so active sorting remai
 - Use Add Products before scanning a new variant in either count type.
 - Separate editor audit records are not implemented.
 - Shopify inventory is never written.
-- CSV export is available on merged counts.
+- Export to Excel downloads Count-NNN.xlsx for standard and merged counts. Current USD unit costs are read in batches at export time. Incomplete cost coverage is flagged. Unconfirmed lines are excluded from variance, and partial physical units remain visible. Merged totals use consolidated lines only.
 
 ## Merge existing counts
 
@@ -88,7 +88,7 @@ On **New Inventory Count**, select **Merge Existing Counts**. Choose at least tw
 
 The server matches lines by Shopify inventory item ID and sums counted quantities. Product metadata comes from the most recently updated source line. Source counts and scans remain independent. Explicitly counted zeros remain counted. A variant with any unresolved or committed-uncounted contribution is marked uncounted and carries the applicable warning, even when another source contributed a positive quantity. Source dates are compared by UTC day using the start timestamp, with creation time as the fallback.
 
-The merged count opens in Review. Source links and snapshot labels appear in **Source Counts**. Product search, filters, sorting, variance, CSV export, completion, archive and restore are available. The counting page and server workflows reject starting, rescanning, changing quantities, adding or removing lines, and recounting merged products.
+The merged count opens in Review. Source links and snapshot labels appear in **Source Counts**. Product search, filters, sorting, variance, Excel export, completion, archive and restore are available. The counting page and server workflows reject starting, rescanning, changing quantities, adding or removing lines, and recounting merged products.
 
 ### Decisions and operational limits
 
@@ -99,7 +99,7 @@ The merged count opens in Review. Source links and snapshot labels appear in **S
 
 ### Development store check
 
-Use `winterthur-test.myshopify.com` with an isolated development database. Create counts in two areas of a shared location with one overlapping, one unique and one uncounted item. Include an archived source. Preview the merge, confirm selection persists across filters, then check product search, sorting, variance and downloading the CSV. Verify that reloading or refreshing leaves the counted totals and originals intact. Complete, archive and restore the merged count. When two active Shopify locations are available, repeat across both and compare expected quantities to the sum of the two on-hand levels for each stocked item.
+Use `winterthur-test.myshopify.com` with an isolated development database. Create counts in two areas of a shared location with one overlapping, one unique and one uncounted item. Include an archived source. Preview the merge, confirm selection persists across filters, then check product search, sorting, variance and downloading the workbook. Verify that reloading or refreshing leaves the counted totals and originals intact. Complete, archive and restore the merged count. When two active Shopify locations are available, repeat across both and compare expected quantities to the sum of the two on-hand levels for each stocked item.
 
 ## Large inventory counts
 

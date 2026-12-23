@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inventoryChange, reviewVariance } from "./review-quantities.js";
 import { defaultReviewFilters, filterReviewCountLines } from "./review-count-filters.js";
-import { mergedCountCsv } from "./merged-count-csv.js";
 
 for (const [scenario, countedQuantity, reviewShopifyQuantity, change, variance] of [
   ["one sold", 7, 6, -1, 0],
@@ -29,12 +28,11 @@ test("repeated refreshes use the frozen zero baseline", () => {
   }
 });
 
-test("missing snapshots leave change and variance unavailable in merged exports", () => {
+test("missing snapshots leave change and variance unavailable", () => {
   for (const [startingQuantity, reviewShopifyQuantity] of [[null, 3], [7, null]]) {
     const line = { startingQuantity, reviewShopifyQuantity, countedQuantity: 0, status: "UNCOUNTED" };
     assert.equal(inventoryChange(line), null);
     assert.equal(reviewVariance(line), null);
-    assert.match(mergedCountCsv([line]), /,"","","UNCOUNTED"/);
   }
 });
 
