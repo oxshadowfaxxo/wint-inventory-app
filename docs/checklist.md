@@ -183,8 +183,8 @@
 -   [x] Store refreshed Shopify quantity per count line
 -   [x] Compare starting Shopify quantity, physical counted quantity, and
     current Shopify quantity
--   [x] Display Shopify Change since the count started
--   [x] Display Review Variance against current Shopify quantity
+-   [x] Display Inventory Change since the count started
+-   [x] Calculate Variance as (Counted + Inventory Change) minus Refreshed Shopify
 -   [x] Allow return from REVIEW to COUNTING
 -   [ ] Add explicit conflict flags for Shopify inventory changes during counting
 -   [ ] Adjustment preview
@@ -337,7 +337,7 @@ Manual verification: open Settings, preview the pair, change volume, disable and
 - [x] Apply Filters applies draft filters and sorting together; collapsing preserves selections. Clear All immediately resets the complete view and original line order.
 - [x] Product Title, SKU, Shopify Quantity, Counted Quantity, Quantity Variance, and Absolute Variance sorting in either direction, using existing stable sorting logic. Original Order preserves the existing default.
 - [x] Review sorting controls are confined to the Filters panel; other tables retain their existing sortable headers.
-- [x] Shopify Quantity uses `reviewShopifyQuantity`; Quantity Variance remains Counted minus Current Shopify. Missing snapshot quantities remain unknown and do not satisfy numeric/variance conditions. Sorting retains the existing null ordering.
+- [x] Refreshed Shopify uses `reviewShopifyQuantity`. Inventory Change always compares it with the frozen starting quantity. Missing snapshot quantities remain unknown and do not satisfy numeric/variance conditions. Sorting retains the existing null ordering.
 - [x] Not Counted uses `UNCOUNTED` status, including committed-as-uncounted lines; an explicitly counted zero remains Counted.
 - [x] Filters operate on the full loaded review dataset, display a clear empty state, and live only in component state. No storage, URL parameters, server actions, quantity changes, or Prisma changes are involved.
 - [x] Review component resets on leaving Review Count or switching counts. Existing summary calculations, table columns, sticky behavior, refresh, return-to-counting, and completion actions are preserved.

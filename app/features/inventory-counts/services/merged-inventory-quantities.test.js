@@ -132,12 +132,13 @@ test("an unsuccessful Shopify request propagates an error", async () => {
   assert.equal(attempts, 1);
 });
 
-test("merged CSV preserves unknown quantities, counted zero and negative variance, and escapes text", () => {
+test("merged CSV preserves counted zero and negative variance, and escapes text", () => {
   const line = {
     inventoryItemId: "item",
     productTitle: 'Test, "product"',
     sku: "=1+1",
     countedQuantity: 0,
+    startingQuantity: 5,
     reviewShopifyQuantity: 3,
     status: "UNCOUNTED",
     unresolvedSource: true,
@@ -146,5 +147,5 @@ test("merged CSV preserves unknown quantities, counted zero and negative varianc
   const rows = mergedCountCsv([line]).split("\r\n");
   assert.match(rows[1], /"Test, ""product"""/);
   assert.match(rows[1], /"'=1\+1"/);
-  assert.match(rows[1], /"","0","3","-3","UNCOUNTED","true","false"$/);
+  assert.match(rows[1], /"5","0","3","-2","-5","UNCOUNTED","true","false"$/);
 });

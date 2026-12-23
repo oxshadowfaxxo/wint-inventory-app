@@ -1,3 +1,5 @@
+import { inventoryChange, reviewVariance } from "./review-quantities.js";
+
 const textFields = {
   product: (line) => line.productTitle,
   variant: (line) => line.variantTitle,
@@ -11,18 +13,12 @@ const numericFields = {
   counted: (line) => line.countedQuantity,
   variance: (line) => line.countedQuantity - (line.startingQuantity ?? 0),
   currentShopify: (line) => line.reviewShopifyQuantity,
-  shopifyChange: (line) =>
-    line.reviewShopifyQuantity == null || line.startingQuantity == null
-      ? null
-      : line.reviewShopifyQuantity - line.startingQuantity,
-  reviewVariance: (line) =>
-    line.reviewShopifyQuantity == null
-      ? null
-      : line.countedQuantity - line.reviewShopifyQuantity,
-  absoluteVariance: (line) =>
-    line.reviewShopifyQuantity == null
-      ? null
-      : Math.abs(line.countedQuantity - line.reviewShopifyQuantity),
+  shopifyChange: inventoryChange,
+  reviewVariance,
+  absoluteVariance: (line) => {
+    const variance = reviewVariance(line);
+    return variance == null ? null : Math.abs(variance);
+  },
 };
 
 function compareText(left, right) {

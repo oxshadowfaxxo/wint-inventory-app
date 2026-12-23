@@ -1,14 +1,9 @@
+import { reviewVariance } from "./review-quantities.js";
 import { sortInventoryCountLines } from "./inventory-count-sort.js";
 
 export function defaultReviewFilters() {
   // null preserves the loader's original order, matching the existing table.
   return { showOnly: "all", sort: null, match: "all", conditions: [] };
-}
-
-export function reviewVariance(line) {
-  return line.reviewShopifyQuantity == null
-    ? null
-    : line.countedQuantity - line.reviewShopifyQuantity;
 }
 
 function matchesShowOnly(line, showOnly) {

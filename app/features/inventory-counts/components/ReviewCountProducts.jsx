@@ -138,9 +138,9 @@ export function ReviewCountProducts({ lines, sources, searchable = false }) {
                 ["", "Original Order"],
                 ["product", "Product Title"],
                 ["sku", "SKU"],
-                ["currentShopify", "Shopify Quantity"],
+                ["currentShopify", "Refreshed Shopify"],
                 ["counted", "Counted Quantity"],
-                ["reviewVariance", "Quantity Variance"],
+                ["reviewVariance", "Variance"],
                 ["absoluteVariance", "Absolute Variance"],
               ]}
             />
@@ -170,8 +170,8 @@ export function ReviewCountProducts({ lines, sources, searchable = false }) {
                   })
                 }
                 options={[
-                  ["variance", "Quantity Variance"],
-                  ["shopify", "Shopify Quantity"],
+                  ["variance", "Variance"],
+                  ["shopify", "Refreshed Shopify"],
                   ["counted", "Counted Quantity"],
                   ["status", "Count Status"],
                 ]}
@@ -258,9 +258,9 @@ export function ReviewCountProducts({ lines, sources, searchable = false }) {
         </form>
       )}
       <s-text>
-        Shopify Quantity uses the current review snapshot. Quantity Variance is
-        Counted minus Current Shopify; unknown quantities are excluded from
-        numeric filters. Not Counted includes lines committed as uncounted.
+        Inventory Change is Refreshed Shopify minus Starting. Variance compares
+        Counted with Starting, so later stock movements cancel out. Numeric
+        filters skip unknown values. Not Counted includes lines committed as uncounted.
       </s-text>
       <div role="status">
         Showing {visible.length} of {lines.length} products.

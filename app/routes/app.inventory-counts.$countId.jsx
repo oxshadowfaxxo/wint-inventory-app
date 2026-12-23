@@ -66,7 +66,10 @@ export const loader = async ({ request, params }) => {
 
   const progress = calculateCountProgress(count.lines);
   const merged = count.countType === "MERGED";
-  if (merged) progress.productsCounted = count.lines.filter((line) => line.status === "COUNTED").length;
+  if (merged) {
+    progress.productsCounted = count.lines.filter((line) => line.status === "COUNTED").length;
+    if (count.lines.some((line) => line.startingQuantity == null)) progress.totalQuantity = null;
+  }
   const currentExpected = merged && count.lines.every((line) => line.reviewShopifyQuantity != null)
     ? count.lines.reduce((total, line) => total + line.reviewShopifyQuantity, 0)
     : null;
@@ -76,9 +79,9 @@ export const loader = async ({ request, params }) => {
       ...count,
       countNumber: formatInventoryCountNumber(count.countNumber),
       progress,
-      variance: merged && currentExpected == null
+      variance: merged && (currentExpected == null || progress.totalQuantity == null)
         ? null
-        : calculateVariance(progress.quantityCounted, currentExpected ?? progress.totalQuantity),
+        : calculateVariance(progress.quantityCounted, progress.totalQuantity),
       currentExpected,
       reconstructedSources: merged && await reconstructMissingSources(count, session.shop, prisma),
     },
@@ -303,8 +306,9 @@ export default function InventoryCountDetailPage() {
           </div>
           <s-stack direction="inline" gap="large">
             <s-text>{count.countType === "BLANK_SCAN" ? `Unique variants added: ${count.progress.totalProducts}` : `Products: ${count.progress.productsCounted} of ${count.progress.totalProducts}`}</s-text>
-            <s-text>{count.countType === "BLANK_SCAN" ? `Total physically counted quantity: ${count.progress.quantityCounted}` : `Quantity: ${count.progress.quantityCounted} of ${(merged ? count.currentExpected : count.progress.totalQuantity) ?? "—"}`}</s-text>
+            <s-text>{count.countType === "BLANK_SCAN" ? `Total physically counted quantity: ${count.progress.quantityCounted}` : `Quantity: ${count.progress.quantityCounted} of ${count.progress.totalQuantity ?? "—"}`}</s-text>
             {count.countType === "BLANK_SCAN" && <s-text>Total Shopify starting quantity: {count.progress.totalQuantity}</s-text>}
+            {merged && <s-text>Refreshed Shopify: {count.currentExpected ?? "—"}</s-text>}
             <s-text>Variance: {formatVariance(count.variance)}</s-text>
           </s-stack>
         </s-stack>
@@ -356,6 +360,7 @@ export default function InventoryCountDetailPage() {
                     {formatInventoryCountNumber(source.countNumber)} — {source.name}
                   </Link>
                   {" · "}{source.locationName}{" · "}{source.area}
+                  {" · "}Counted by: {source.sourceCount?.createdBy?.trim() || "Unknown"}
                 </li>
               ))}
             </ul>

@@ -83,7 +83,15 @@ export async function getInventoryCount(shop, countId) {
       archivedAt: true,
       notes: true,
       sources: {
-        select: { sourceCountId: true, countNumber: true, name: true, locationId: true, locationName: true, area: true },
+        select: {
+          sourceCountId: true,
+          sourceCount: { select: { createdBy: true } },
+          countNumber: true,
+          name: true,
+          locationId: true,
+          locationName: true,
+          area: true,
+        },
         orderBy: { countNumber: "asc" },
       },
       lines: {

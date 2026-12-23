@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 
+import { inventoryChange, reviewVariance } from "../utils/review-quantities.js";
 import { Fragment } from "react";
 import { Link } from "react-router";
 import { formatInventoryCountNumber } from "../utils/inventory-count-number";
@@ -53,9 +54,9 @@ export function CountLinesTable({
               <SortableTableHeader column="counted" label="Counted" sort={sort} onSort={toggleSort} className={styles.number} />
               {isReview ? (
                 <>
-                  <SortableTableHeader column="currentShopify" label="Current Shopify" sort={sort} onSort={toggleSort} className={styles.number} />
-                  <SortableTableHeader column="shopifyChange" label="Shopify Change" sort={sort} onSort={toggleSort} className={styles.number} />
-                  <SortableTableHeader column="reviewVariance" label="Review Variance" sort={sort} onSort={toggleSort} className={styles.number} />
+                  <SortableTableHeader column="currentShopify" label="Refreshed Shopify" sort={sort} onSort={toggleSort} className={styles.number} />
+                  <SortableTableHeader column="shopifyChange" label="Inventory Change" sort={sort} onSort={toggleSort} className={styles.number} />
+                  <SortableTableHeader column="reviewVariance" label="Variance" sort={sort} onSort={toggleSort} className={styles.number} />
                 </>
               ) : (
                 <SortableTableHeader column="variance" label="Variance" sort={sort} onSort={toggleSort} className={styles.number} />
@@ -88,18 +89,10 @@ export function CountLinesTable({
                 <>
                   <td className={styles.number}>{line.reviewShopifyQuantity ?? "—"}</td>
                   <td className={styles.number}>
-                    {formatSigned(
-                      line.reviewShopifyQuantity == null || line.startingQuantity == null
-                        ? null
-                        : line.reviewShopifyQuantity - line.startingQuantity,
-                    )}
+                    {formatSigned(inventoryChange(line))}
                   </td>
                   <td className={styles.number}>
-                    {formatSigned(
-                      line.reviewShopifyQuantity == null
-                        ? null
-                        : line.countedQuantity - line.reviewShopifyQuantity,
-                    )}
+                    {formatSigned(reviewVariance(line))}
                   </td>
                 </>
               ) : (

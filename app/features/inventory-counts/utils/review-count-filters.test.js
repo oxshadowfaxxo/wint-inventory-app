@@ -4,8 +4,9 @@ import {
   defaultReviewFilters,
   filterReviewCountLines,
   isReviewConditionValid,
-  reviewVariance,
 } from "./review-count-filters.js";
+
+import { reviewVariance } from "./review-quantities.js";
 
 const lines = [
   {
@@ -13,8 +14,8 @@ const lines = [
     productTitle: "Beta",
     sku: "SKU10",
     countedQuantity: 2,
+    startingQuantity: 5,
     reviewShopifyQuantity: 5,
-    startingQuantity: 100,
     status: "COUNTED",
   },
   {
@@ -22,8 +23,8 @@ const lines = [
     productTitle: "Alpha",
     sku: "SKU2",
     countedQuantity: 8,
+    startingQuantity: 5,
     reviewShopifyQuantity: 5,
-    startingQuantity: 0,
     status: "COUNTED",
   },
   {
@@ -31,6 +32,7 @@ const lines = [
     productTitle: "Gamma",
     sku: "SKU1",
     countedQuantity: 5,
+    startingQuantity: 5,
     reviewShopifyQuantity: 5,
     status: "COUNTED",
   },
@@ -39,6 +41,7 @@ const lines = [
     productTitle: "Delta",
     sku: "SKU4",
     countedQuantity: 0,
+    startingQuantity: 0,
     reviewShopifyQuantity: 0,
     status: "COUNTED",
   },
@@ -47,6 +50,7 @@ const lines = [
     productTitle: "Echo",
     sku: "SKU5",
     countedQuantity: 0,
+    startingQuantity: 7,
     reviewShopifyQuantity: 7,
     status: "UNCOUNTED",
     committedUncounted: true,
@@ -56,6 +60,7 @@ const lines = [
     productTitle: "Foxtrot",
     sku: null,
     countedQuantity: 1,
+    startingQuantity: 1,
     reviewShopifyQuantity: null,
     status: "COUNTED",
   },
@@ -64,6 +69,7 @@ const lines = [
     productTitle: "Golf",
     sku: "SKU7",
     countedQuantity: 1,
+    startingQuantity: -2,
     reviewShopifyQuantity: -2,
     status: "RECOUNT",
   },
@@ -79,7 +85,7 @@ test("Show Only uses existing review variance and UNCOUNTED status", () => {
     ids(),
     lines.map(({ id }) => id),
   );
-  assert.equal(reviewVariance(lines[0]), -3); // Refreshed Shopify, not starting quantity.
+  assert.equal(reviewVariance(lines[0]), -3);
   assert.equal(reviewVariance(lines[5]), null);
   assert.deepEqual(ids({ showOnly: "variances" }), [
     "short",
